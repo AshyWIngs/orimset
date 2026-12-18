@@ -1,0 +1,15 @@
+# Fail on oversized input instead of silently skipping a migration.
+[sqlfluff]
+dialect = postgres
+templater = raw
+large_file_skip_byte_limit = 131072
+large_file_skip_fail = True
+
+[sqlfluff:rules:capitalisation.keywords]
+capitalisation_policy = upper
+
+[sqlfluff:rules:capitalisation.identifiers]
+extended_capitalisation_policy = lower
+
+[sqlfluff:rules:capitalisation.literals]
+capitalisation_policy = lower

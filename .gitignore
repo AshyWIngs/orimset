@@ -1,0 +1,33 @@
+.DS_Store
+.vscode/
+.idea/
+.env
+.env.*
+!.env.example
+.secrets/
+node_modules/
+.nuxt/
+.output/
+coverage/
+test-results/
+reports/
+__pycache__/
+*.pyc
+*.dump
+
+# Local analyzer configuration, caches and generated files.
+/.codacy/
+/.sonarlint/
+/.scannerwork/
+/.sonarqube/
+/.sonar/
+
+# Internal material belongs to the separate documentation repository.
+/docs/
+/AGENTS.md
+/sites/
+*.sqlite*
+*.db
+.venv/
+.ruff_cache/
+.github/instructions/codacy.instructions.md
