@@ -1,0 +1,14 @@
+{
+  "name": "orimset",
+  "private": true,
+  "devDependencies": {
+    "@eslint/js": "10.0.1",
+    "@typescript-eslint/parser": "8.79.0",
+    "eslint": "10.17.0",
+    "eslint-plugin-sonarjs": "4.2.3",
+    "eslint-plugin-vue": "10.14.0",
+    "jscpd": "5.5.0",
+    "typescript": "6.0.3",
+    "vue-eslint-parser": "10.5.1"
+  }
+}

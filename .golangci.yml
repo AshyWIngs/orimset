@@ -4,8 +4,10 @@ run:
   tests: true
 linters:
   default: none
-  enable: [staticcheck, errcheck, gosec, gocognit, gocyclo, unused, funlen, goconst, revive]
+  enable: [staticcheck, errcheck, gosec, gocognit, gocyclo, unused, funlen, goconst, revive, nestif]
   settings:
+    nestif:
+      min-complexity: 5
     revive:
       enable-default-rules: false
       rules:

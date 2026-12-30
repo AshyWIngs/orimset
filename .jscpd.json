@@ -5,7 +5,7 @@
   "format": ["go", "python", "javascript", "typescript", "vue"],
   "reporters": ["consoleFull"],
   "ignore": [
-    "**/node_modules/**", "**/.nuxt/**", "**/.output/**",
+    "**/node_modules/**", "**/.venv/**", "**/.nuxt/**", "**/.output/**",
     "**/reports/**", "**/coverage/**", "**/test-results/**", "**/.git/**",
     "**/package-lock.json", "**/go.sum", "**/*.gen.go", "**/*_generated.go"
   ]
