@@ -11,7 +11,7 @@ pluggy==1.7.0
 pygments==2.21.1
 pyyaml==6.0.5
 regex==2026.12.32
-ruff==0.17.5
+ruff==0.17.8
 sqlfluff==4.6.1
 tblib==3.2.2
 tqdm==4.70.2

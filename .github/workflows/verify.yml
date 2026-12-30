@@ -5,13 +5,15 @@ on:
     branches: [main]
   push:
     branches: [main]
+  schedule:
+    - cron: '37 5 * * 1'
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.ref }}
+  group: verify-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -25,20 +27,30 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-go@v7
         with:
-          go-version: '1.27.4'
+          go-version: '1.27.5'
           cache-dependency-path: |
             Makefile
             **/go.sum
-      - uses: actions/setup-node@v7.1.0
+      - uses: actions/setup-node@v7.2.0
         with:
-          node-version: '26.13.1'
+          node-version: '26.15.1'
           cache: npm
       - uses: actions/setup-python@v7.1.0
         with:
-          python-version: '3.15.2'
+          python-version: '3.15.3'
           cache: pip
-      - run: make setup
-      - run: npm audit --audit-level=high
+      - name: Install verification tools
+        id: setup
+        run: |
+          python3 -m pip install --only-binary=:all: uv==0.14.0
+          make setup
       - run: make verify
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
+      - name: Report available releases
+        if: >-
+          !cancelled() && steps.setup.outcome == 'success' &&
+          (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: make updates

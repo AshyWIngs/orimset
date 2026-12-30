@@ -1,18 +1,42 @@
-.PHONY: setup verify
+.PHONY: setup audit verify updates
 
-export GOLANGCI := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+ACTIONLINT_VERSION := v1.7.12
+GOLANGCI_VERSION := v2.16.0
+VULN_VERSION := v1.11.0
+GO_TOOLS := github.com/rhysd/actionlint@$(ACTIONLINT_VERSION) \
+	github.com/golangci/golangci-lint/v2@$(GOLANGCI_VERSION) \
+	golang.org/x/vuln@$(VULN_VERSION)
+export GOLANGCI := github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_VERSION)
+export GOVULNCHECK := golang.org/x/vuln/cmd/govulncheck@$(VULN_VERSION)
 export COVERAGE_FILE := coverage/.coverage
 BASE_REF ?= origin/main
 DIFF_OPTS = --compare-branch "$(BASE_REF)" --include-untracked --fail-under=80
 
 setup:
-	npm ci --ignore-scripts --no-fund
-	python3 -m venv .venv
-	.venv/bin/python -m pip install -r requirements.txt
-	.venv/bin/python -m pip check
+	npm ci --ignore-scripts --include=dev --no-fund --no-audit
+	uv venv --python 3.15.3 --allow-existing .venv
+	uv pip install --python .venv/bin/python --only-binary :all: --no-deps -r requirements.txt
+	uv pip check --python .venv/bin/python
 
-verify:
-	go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
+audit:
+	npm audit --include=dev --audit-level=high
+	site=$$(.venv/bin/python -c 'import sysconfig; print(sysconfig.get_path("purelib"))') && \
+		uvx --python .venv/bin/python pip-audit@2.10.1 --strict --path "$$site"
+
+updates:
+	@.venv/bin/python --version
+	@curl -fsSL --max-time 30 \
+		'https://www.python.org/api/v2/downloads/release/?is_published=true&pre_release=false&is_latest=true' | \
+		jq -er '.[] | select(.version == 3 and .is_latest) | "Latest stable: " + .name'
+	uv pip list --python .venv/bin/python --outdated --strict
+	@set -e; for tool in $(GO_TOOLS); do \
+		latest=$$(go list -m -f '{{.Version}}' "$${tool%@*}@latest"); \
+		echo "$$tool (latest $$latest)"; \
+	done
+	.venv/bin/python -B checks/updates.py
+
+verify: audit
+	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) .github/workflows/*.yml
 	go run $(GOLANGCI) config verify --config .golangci.yml
 	.venv/bin/ruff check .
 	.venv/bin/ruff format --check .

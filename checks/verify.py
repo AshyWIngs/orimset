@@ -114,6 +114,11 @@ def verify_go(directory):
         cwd=directory,
         check=True,
     )
+    subprocess.run(
+        ["go", "run", os.environ["GOVULNCHECK"], "-test", "./..."],
+        cwd=directory,
+        check=True,
+    )
     subprocess.run(["go", "test", "-race", "./..."], cwd=directory, check=True)
 
 

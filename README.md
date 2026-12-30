@@ -4,16 +4,23 @@ Orimset is a planned CMS with a Go API, Vue and Nuxt rendering, PostgreSQL per i
 
 ## Verification
 
-Use a standalone Git checkout with Go 1.27, a C compiler for the race detector, Node.js 26.7 or later in the 26.x series, npm and Python 3.11+ with venv. Keep the build independent of private documentation, local credentials and generated analyzer state.
+Use a standalone Git checkout with Go 1.27.5, a C compiler for the race detector, Node.js 26.15.1 LTS, npm, Python 3.15.3 with venv and uv 0.14.0 (including uvx). Keep the build independent of private documentation, local credentials and generated analyzer state.
 
 ```sh
 make setup
 make verify
 ```
 
-Run setup on a fresh checkout and after dependency changes. It installs the locked npm tools and the pinned Python tools in `.venv`. The first run needs registry and Go module access.
+Use the current stable Python release. Run setup on a fresh checkout and after dependency changes. It installs the npm lockfile and the exact Python requirements. A new `.venv` contains no bundled pip or setuptools. The tools require registry access.
 
-[GitHub Actions](.github/workflows/verify.yml) runs both targets and `npm audit --audit-level=high` on pull requests to main, pushes to main and manual dispatch. A failed command blocks the check.
+[GitHub Actions](.github/workflows/verify.yml) runs setup and verification on pull requests to main, pushes to main, manual dispatch and every Monday at 05:37 UTC.
+
+## Dependencies and releases
+
+- `make audit` runs npm audit including development dependencies and pip-audit against the installed Python environment. High or Critical npm findings, any reported Python vulnerability and scanner failures block `make verify`.
+- `make verify` also runs govulncheck with tests for each Go module. The temporary module in the policy tests exercises the scanner even before application sources exist.
+- `make updates` reports the stable Python release, outdated Python packages, pinned Go tools, direct npm dependencies and action releases. It requires curl, jq and an authenticated GitHub CLI. A major action reference such as `v7` can already point to the latest patch. Check the resolved version before changing a pin.
+- Scheduled and manual runs include the release report in the job log. Available updates are informational. A failed registry query fails the report. No dependencies are changed.
 
 ## Quality gate
 
