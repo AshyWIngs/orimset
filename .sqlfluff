@@ -2,6 +2,7 @@
 [sqlfluff]
 dialect = postgres
 templater = raw
+max_line_length = 80
 large_file_skip_byte_limit = 131072
 large_file_skip_fail = True
 

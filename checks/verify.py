@@ -4,7 +4,22 @@ import os
 from pathlib import Path
 import subprocess
 
-MAX_LINES = 700
+WEB = {
+    ".js",
+    ".cjs",
+    ".mjs",
+    ".jsx",
+    ".ts",
+    ".cts",
+    ".mts",
+    ".tsx",
+    ".vue",
+    ".html",
+    ".css",
+}
+SOURCE = WEB | {".go", ".py", ".sql"}
+COMPACT_FILES = {".html", ".css", ".vue", ".sql"}
+WIDTH = {".py": 88, ".sql": 80}
 
 
 def sources():
@@ -20,12 +35,35 @@ def check_files(paths):
     for path in paths:
         if path.suffix == ".go" and modules.isdisjoint(path.parents):
             raise SystemExit(f"{path}: no enclosing go.mod")
-        if path.suffix in {".py", ".go"}:
-            with path.open(encoding="utf-8") as source:
-                count = sum(1 for _ in source)
-            if count > MAX_LINES:
-                raise SystemExit(f"{path}: {count} lines exceeds {MAX_LINES}")
+        if path.suffix.lower() in SOURCE:
+            check_size(path)
     return sorted(modules)
+
+
+def check_size(path):
+    suffix = path.suffix.lower()
+    width = WIDTH.get(suffix, 100)
+    limit = 400 if suffix in COMPACT_FILES else 700
+    with path.open(encoding="utf-8") as source:
+        for number, line in enumerate(source, 1):
+            if number > limit:
+                raise SystemExit(f"{path}: {number} lines exceeds {limit}")
+            columns = len(line.rstrip("\n").expandtabs(4))
+            if columns > width:
+                raise SystemExit(f"{path}:{number}: {columns} columns exceeds {width}")
+
+
+def verify_web(paths):
+    web = [p for p in paths if p.suffix.lower() in WEB]
+    groups = (
+        (WEB, ["node_modules/.bin/prettier", "--check"]),
+        ({".html"}, ["node_modules/.bin/html-validate", "--max-warnings=0"]),
+        ({".css", ".vue"}, ["node", "checks/styles.mjs"]),
+    )
+    for extensions, command in groups:
+        inputs = [str(p.absolute()) for p in web if p.suffix.lower() in extensions]
+        if inputs:
+            subprocess.run([*command, *inputs], check=True)
 
 
 def check_imports(module, package, dependencies):
@@ -80,7 +118,7 @@ def verify_go(directory):
 
 
 def verify_sql(paths, *, capture_output=False):
-    migrations = [str(p.absolute()) for p in paths if p.suffix == ".sql"]
+    migrations = [str(p.absolute()) for p in paths if p.suffix.lower() == ".sql"]
     command = [
         ".venv/bin/sqlfluff",
         "lint",
@@ -101,6 +139,8 @@ def verify_sql(paths, *, capture_output=False):
 
 if __name__ == "__main__":
     files = sources()
-    for root in check_files(files):
+    modules = check_files(files)
+    verify_web(files)
+    for root in modules:
         verify_go(root)
     verify_sql(files)

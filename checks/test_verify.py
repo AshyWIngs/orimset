@@ -4,20 +4,69 @@ import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 
-from verify import check_files, check_imports, sources, verify_go, verify_sql
+from verify import (
+    check_files,
+    check_imports,
+    sources,
+    verify_go,
+    verify_sql,
+    verify_web,
+)
 
 
 class PolicyTest(unittest.TestCase):
     def test_file_limit_includes_blank_lines_and_tests(self):
         with TemporaryDirectory() as folder:
-            for name in ("test_tool.py", "example_test.go"):
+            for name in (
+                "test_tool.py",
+                "example_test.go",
+                "example.js",
+                "example.ts",
+                "example.vue",
+                "page.html",
+                "page.css",
+                "migration.sql",
+            ):
                 source = Path(folder, name)
                 files = [source, Path(folder, "go.mod")]
-                source.write_text("\n" * 700)
+                limit = (
+                    400 if source.suffix in {".vue", ".html", ".css", ".sql"} else 700
+                )
+                source.write_text("\n" * limit)
                 self.assertEqual(check_files(files), [source.parent])
-                source.write_text("\n" * 700 + "x")
-                with self.assertRaisesRegex(SystemExit, "701 lines"):
+                source.write_text("\n" * limit + "x")
+                with self.assertRaisesRegex(SystemExit, f"{limit + 1} lines"):
                     check_files(files)
+
+    def test_source_width(self):
+        with TemporaryDirectory() as folder:
+            for ext in "go py js mjs cjs ts mts cts jsx tsx vue html css sql".split():
+                with self.subTest(ext=ext):
+                    source = Path(folder, f"example.{ext}")
+                    files = [source, Path(folder, "go.mod")]
+                    width = {"sql": 80, "py": 88}.get(ext, 100)
+                    source.write_text("\t" + "я" * (width - 4) + "\r\n")
+                    check_files(files)
+                    source.write_text("ok\n" + "x" * (width + 1))
+                    with self.assertRaisesRegex(SystemExit, f":2: {width + 1} columns"):
+                        check_files(files)
+
+    def test_web_tools_accept_the_same_formatted_sources(self):
+        with TemporaryDirectory(dir=".") as folder:
+            page = Path(folder, "index.html")
+            page.write_text(
+                '<!doctype html>\n<html lang="en">\n  <head>\n'
+                '    <meta charset="utf-8" />\n    <title>Test</title>\n'
+                "  </head>\n  <body></body>\n</html>\n"
+            )
+            stylesheet = Path(folder, "page.css")
+            stylesheet.write_text(".page {\n  color: blue;\n}\n")
+            component = Path(folder, "MyCard.vue")
+            component.write_text(
+                '<template>\n  <div class="card" />\n</template>\n\n'
+                "<style scoped>\n.card {\n  color: red;\n}\n</style>\n"
+            )
+            verify_web([page, stylesheet, component])
 
     def test_uncovered_go_file(self):
         with self.assertRaisesRegex(SystemExit, "go.mod"):

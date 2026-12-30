@@ -9,11 +9,14 @@ const privateModule = '(^|[/@])(?:admin|studio)(?:[./]|$)'
 const message = 'Public clients must not import admin or Studio modules.'
 
 export default [
-  { ignores: ['**/.venv/**', '**/.nuxt/**', '**/.output/**', '**/coverage/**'] },
+  {
+    ignores: ['**/.venv/**', '**/.nuxt/**', '**/.output/**', '**/coverage/**'],
+  },
   js.configs.recommended,
+  ...vue.configs['flat/essential'],
   {
     ...rules,
-    plugins: { sonarjs, vue },
+    plugins: { sonarjs },
     languageOptions: { parserOptions: { ecmaFeatures: { jsx: true } } },
   },
   {
@@ -28,11 +31,21 @@ export default [
   {
     files: ['**/{portal,public}/**/*.{vue,js,mjs,cjs,jsx,ts,mts,cts,tsx}'],
     rules: {
-      'no-restricted-imports': ['error', { patterns: [{ regex: privateModule, message }] }],
-      'no-restricted-syntax': ['error', ...[
-        'ImportExpression > Literal',
-        'CallExpression[callee.name="require"] > Literal',
-      ].map(selector => ({ selector: selector + '[value=/' + privateModule.replaceAll('/', '\\/') + '/]', message }))],
+      'no-restricted-imports': [
+        'error',
+        { patterns: [{ regex: privateModule, message }] },
+      ],
+      'no-restricted-syntax': [
+        'error',
+        ...[
+          'ImportExpression > Literal',
+          'CallExpression[callee.name="require"] > Literal',
+        ].map((selector) => ({
+          selector:
+            selector + '[value=/' + privateModule.replaceAll('/', '\\/') + '/]',
+          message,
+        })),
+      ],
     },
   },
 ]
