@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: verify-${{ github.ref }}-${{ github.event_name }}
+  group: verify-${{ github.event_name }}-${{ github.event_name == 'push' && github.sha || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -54,3 +54,48 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: make updates
+
+  sonar:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        with:
+          args: >-
+            -Dsonar.organization=ashywings
+            -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.scm.revision=${{ github.sha }}
+            -Dsonar.qualitygate.wait=true
+
+  codacy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Require Codacy quality result for this commit
+        run: |
+          url="https://app.codacy.com/api/v3/analysis/organizations/gh/$GITHUB_REPOSITORY/commits"
+          for attempt in {1..30}; do
+            status=$(curl -sS --retry 2 --max-time 20 -o result.json -w '%{http_code}' "$url/$GITHUB_SHA")
+            if [[ "$status" == 200 ]]; then
+              jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' result.json
+              if jq -e '.commit.endedAnalysis != null' result.json; then
+                jq '.quality' result.json
+                jq -e '.meta.analyzable == true and .quality.isUpToStandards == true' result.json
+                exit 0
+              fi
+            elif [[ "$status" != 404 ]]; then
+              echo "Codacy returned HTTP $status" >&2
+              exit 1
+            fi
+            sleep 10
+          done
+          echo "Codacy did not finish for $GITHUB_SHA" >&2
+          exit 1

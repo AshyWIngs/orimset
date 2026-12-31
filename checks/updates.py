@@ -23,19 +23,23 @@ def npm_updates():
         print(f"npm {name}: {versions['current']} -> {versions['latest']}")
 
 
+def workflow_steps(path):
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for job in workflow["jobs"].values():
+        yield from job.get("steps", [])
+
+
 def actions(directory):
     for path in sorted(directory.glob("*.y*ml")):
-        workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
-        for job in workflow["jobs"].values():
-            for step in job.get("steps", []):
-                ref = step.get("uses", "")
-                if not ref or ref.startswith(("./", "docker://")):
-                    continue
-                action, _, pin = ref.partition("@")
-                repo = "/".join(action.split("/")[:2])
-                if not pin or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
-                    raise ValueError(f"Invalid action in {path}: {ref}")
-                yield repo, pin
+        for step in workflow_steps(path):
+            ref = step.get("uses", "")
+            if not ref or ref.startswith(("./", "docker://")):
+                continue
+            action, _, pin = ref.partition("@")
+            repo = "/".join(action.split("/")[:2])
+            if not pin or not re.fullmatch(r"[\w.-]+/[\w.-]+", repo):
+                raise ValueError(f"Invalid action in {path}: {ref}")
+            yield repo, pin
 
 
 def action_releases(directory):

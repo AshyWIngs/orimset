@@ -1,4 +1,5 @@
-.PHONY: setup audit verify updates
+.PHONY: analyze setup audit verify updates
+export CODACY_GLOBAL_DIR := $(CURDIR)/node_modules/.cache/codacy
 
 ACTIONLINT_VERSION := v1.7.12
 GOLANGCI_VERSION := v2.16.0
@@ -17,6 +18,10 @@ setup:
 	uv venv --python 3.15.3 --allow-existing .venv
 	uv pip install --python .venv/bin/python --only-binary :all: --no-deps -r requirements.txt
 	uv pip check --python .venv/bin/python
+	node_modules/.bin/codacy-analysis install --tool Semgrep
+
+analyze:
+	bash checks/analysis.sh
 
 audit:
 	npm audit --include=dev --audit-level=high
@@ -35,7 +40,7 @@ updates:
 	done
 	.venv/bin/python -B checks/updates.py
 
-verify: audit
+verify: audit analyze
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) .github/workflows/*.yml
 	go run $(GOLANGCI) config verify --config .golangci.yml
 	node_modules/.bin/pyright --pythonpath .venv/bin/python --warnings

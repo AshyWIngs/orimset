@@ -4,7 +4,7 @@ Orimset is a planned CMS with a Go API, Vue and Nuxt rendering, PostgreSQL per i
 
 ## Verification
 
-Use a standalone Git checkout with Go 1.27.5, a C compiler for the race detector, Node.js 26.15.1 LTS, npm, Python 3.15.3 with venv and uv 0.14.0 (including uvx). Keep the build independent of private documentation, local credentials and generated analyzer state.
+Use a standalone Git checkout with Go 1.27.5, a C compiler for the race detector, Node.js 26.15.1 LTS, npm, Bash, jq, Python 3.15.3 with venv and uv 0.14.0 (including uvx). Keep the build independent of private documentation, local credentials and generated analyzer state.
 
 ```sh
 make setup
@@ -14,6 +14,20 @@ make verify
 Use the current stable Python release. Run setup on a fresh checkout and after dependency changes. It installs the npm lockfile and the exact Python requirements. A new `.venv` contains no bundled pip or setuptools. The tools require registry access.
 
 [GitHub Actions](.github/workflows/verify.yml) runs setup and verification on pull requests to main, pushes to main, manual dispatch and every Monday at 05:37 UTC.
+
+## Static analysis
+
+`make verify` includes `make analyze`. It runs SonarLint in standalone mode through
+`sonar-local-cli` and runs Opengrep through the Codacy Analysis CLI. The first run
+downloads a JRE, the language server and analyzer plugins. Sonar checks Python,
+JavaScript, TypeScript, Vue, CSS, HTML and XML. Go and SQL have separate checks.
+Sonar warnings and errors, Codacy findings and missing or failed scans block verification.
+
+Pushes to `main` also require [SonarQube Cloud](https://sonarcloud.io/)
+and [Codacy](https://app.codacy.com/gh/AshyWIngs/orimset/dashboard) results for the pushed commit.
+Configure `SONAR_PROJECT_KEY` as a repository variable and rotate the repository secret
+`SONAR_TOKEN` before expiry. Only the pinned scanner step on main receives it.
+Codacy analyzes the public repository through its GitHub integration.
 
 ## Dependencies and releases
 

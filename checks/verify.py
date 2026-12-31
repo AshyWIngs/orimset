@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import subprocess
 
+HTML = ".html"
+ALL_GO_PACKAGES = "./..."
 WEB = {
     ".js",
     ".cjs",
@@ -14,11 +16,11 @@ WEB = {
     ".mts",
     ".tsx",
     ".vue",
-    ".html",
+    HTML,
     ".css",
 }
 SOURCE = WEB | {".go", ".py", ".sql"}
-COMPACT_FILES = {".html", ".css", ".vue", ".sql"}
+COMPACT_FILES = {HTML, ".css", ".vue", ".sql"}
 WIDTH = {".py": 88, ".sql": 80}
 
 
@@ -57,7 +59,7 @@ def verify_web(paths):
     web = [p for p in paths if p.suffix.lower() in WEB]
     groups = (
         (WEB, ["node_modules/.bin/prettier", "--check"]),
-        ({".html"}, ["node_modules/.bin/html-validate", "--max-warnings=0"]),
+        ({HTML}, ["node_modules/.bin/html-validate", "--max-warnings=0"]),
         ({".css", ".vue"}, ["node", "checks/styles.mjs"]),
     )
     for extensions, command in groups:
@@ -90,7 +92,7 @@ def verify_go(directory):
             "list",
             "-f",
             '{{.Module.Path}} {{.ImportPath}} {{join .Deps " "}}',
-            "./...",
+            ALL_GO_PACKAGES,
         ],
         cwd=directory,
         text=True,
@@ -100,7 +102,7 @@ def verify_go(directory):
     for line in packages.splitlines():
         module, package, *dependencies = line.split()
         check_imports(module, package, dependencies)
-    subprocess.run(["go", "vet", "./..."], cwd=directory, check=True)
+    subprocess.run(["go", "vet", ALL_GO_PACKAGES], cwd=directory, check=True)
     subprocess.run(
         [
             "go",
@@ -109,17 +111,17 @@ def verify_go(directory):
             "run",
             "--config",
             str(Path(".golangci.yml").resolve()),
-            "./...",
+            ALL_GO_PACKAGES,
         ],
         cwd=directory,
         check=True,
     )
     subprocess.run(
-        ["go", "run", os.environ["GOVULNCHECK"], "-test", "./..."],
+        ["go", "run", os.environ["GOVULNCHECK"], "-test", ALL_GO_PACKAGES],
         cwd=directory,
         check=True,
     )
-    subprocess.run(["go", "test", "-race", "./..."], cwd=directory, check=True)
+    subprocess.run(["go", "test", "-race", ALL_GO_PACKAGES], cwd=directory, check=True)
 
 
 def verify_sql(paths, *, capture_output=False):

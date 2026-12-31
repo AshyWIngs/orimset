@@ -42,7 +42,10 @@ export default [
           'CallExpression[callee.name="require"] > Literal',
         ].map((selector) => ({
           selector:
-            selector + '[value=/' + privateModule.replaceAll('/', '\\/') + '/]',
+            selector +
+            '[value=/' +
+            privateModule.replaceAll('/', String.raw`\/`) +
+            '/]',
           message,
         })),
       ],
