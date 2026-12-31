@@ -26,7 +26,7 @@ Use the current stable Python release. Run setup on a fresh checkout and after d
 
 - Check workflows with actionlint and validate [.golangci.yml](.golangci.yml). For every Go module, run gofmt, vet, golangci-lint and tests with the race detector. A Go source outside a module fails verification.
 - Run [ESLint](eslint.config.mjs) with zero warnings on JS, TypeScript and Vue, including essential template rules. Validate standalone HTML with [HTML-Validate](.htmlvalidate.json) and CSS with [Stylelint](.stylelintrc.json), including each inline CSS block in Vue.
-- Check Python formatting and lint with [Ruff](ruff.toml). Check PostgreSQL with [SQLFluff](.sqlfluff) with ignore files and inline noqa disabled.
+- Check Python types with [Pyright](pyrightconfig.json) in standard mode. Errors and warnings fail verification. Check Python formatting and lint with [Ruff](ruff.toml). Check PostgreSQL with [SQLFluff](.sqlfluff) with ignore files and inline noqa disabled.
 - Enforce [source limits](#source-limits). Limit nesting to four blocks in Python and web scripts. In Go, nestif reports nested conditional complexity from 5. See [web rules](eslint.rules.mjs) for function limits.
 - [jscpd](.jscpd.json) allows zero duplication for matches of at least 10 lines and 80 tokens.
 - Go packages under a `public` path segment cannot depend on `admin` or `studio` packages in their own module, including transitively. In `public/` and `portal/` trees ESLint rejects direct private imports, re-exports and literal require or import calls. Check resolved aliases, shared code and public bundles when adding consumers.

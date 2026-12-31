@@ -38,6 +38,7 @@ updates:
 verify: audit
 	go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) .github/workflows/*.yml
 	go run $(GOLANGCI) config verify --config .golangci.yml
+	node_modules/.bin/pyright --pythonpath .venv/bin/python --warnings
 	.venv/bin/ruff check .
 	.venv/bin/ruff format --check .
 	node_modules/.bin/eslint . --max-warnings=0
