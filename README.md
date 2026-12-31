@@ -21,7 +21,8 @@ Use the current stable Python release. Run setup on a fresh checkout and after d
 `sonar-local-cli` and runs Opengrep through the Codacy Analysis CLI. The first run
 downloads a JRE, the language server and analyzer plugins. Sonar checks Python,
 JavaScript, TypeScript, Vue, CSS, HTML and XML. Go and SQL have separate checks.
-Sonar warnings and errors, Codacy findings and missing or failed scans block verification.
+Sonar warnings and errors, Opengrep findings and missing or failed scans block verification.
+The Codacy CLI also uses Lizard for optional complexity profiling during rule selection.
 
 Pushes to `main` also require [SonarQube Cloud](https://sonarcloud.io/)
 and [Codacy](https://app.codacy.com/gh/AshyWIngs/orimset/dashboard) results for the pushed commit.

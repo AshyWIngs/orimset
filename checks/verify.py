@@ -1,8 +1,10 @@
 """Apply repository policy to the working tree, including new source files."""
 
+import json
 import os
 from pathlib import Path
-import subprocess
+
+from tools import output, run
 
 HTML = ".html"
 ALL_GO_PACKAGES = "./..."
@@ -25,10 +27,10 @@ WIDTH = {".py": 88, ".sql": 80}
 
 
 def sources():
-    paths = subprocess.check_output(
+    paths = output(
         ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"]
     )
-    files = map(Path, paths.decode().split("\0"))
+    files = map(Path, paths.split("\0"))
     return [p for p in files if not p.is_symlink() and p.is_file()]
 
 
@@ -58,14 +60,20 @@ def check_size(path):
 def verify_web(paths):
     web = [p for p in paths if p.suffix.lower() in WEB]
     groups = (
-        (WEB, ["node_modules/.bin/prettier", "--check"]),
-        ({HTML}, ["node_modules/.bin/html-validate", "--max-warnings=0"]),
-        ({".css", ".vue"}, ["node", "checks/styles.mjs"]),
+        (WEB, ["prettier", "--check"]),
+        ({HTML}, ["html-validate", "--max-warnings=0"]),
     )
     for extensions, command in groups:
         inputs = [str(p.absolute()) for p in web if p.suffix.lower() in extensions]
         if inputs:
-            subprocess.run([*command, *inputs], check=True)
+            run([*command, *inputs])
+    styles = {
+        str(p.absolute()): p.read_text(encoding="utf-8")
+        for p in web
+        if p.suffix.lower() in {".css", ".vue"}
+    }
+    if styles:
+        run(["node", "checks/styles.mjs"], input=json.dumps(styles).encode())
 
 
 def check_imports(module, package, dependencies):
@@ -81,12 +89,10 @@ def check_imports(module, package, dependencies):
 
 def verify_go(directory):
     print(f"Checking Go module in {directory}", flush=True)
-    unformatted = subprocess.check_output(
-        ["gofmt", "-l", "."], cwd=directory, text=True
-    )
+    unformatted = output(["gofmt", "-l", "."], cwd=directory)
     if unformatted:
         raise SystemExit(f"Run gofmt on:\n{unformatted}")
-    packages = subprocess.check_output(
+    packages = output(
         [
             "go",
             "list",
@@ -95,15 +101,14 @@ def verify_go(directory):
             ALL_GO_PACKAGES,
         ],
         cwd=directory,
-        text=True,
     )
     if not packages.strip():
         raise SystemExit(f"{directory}: no Go packages found")
     for line in packages.splitlines():
         module, package, *dependencies = line.split()
         check_imports(module, package, dependencies)
-    subprocess.run(["go", "vet", ALL_GO_PACKAGES], cwd=directory, check=True)
-    subprocess.run(
+    run(["go", "vet", ALL_GO_PACKAGES], cwd=directory)
+    run(
         [
             "go",
             "run",
@@ -114,20 +119,18 @@ def verify_go(directory):
             ALL_GO_PACKAGES,
         ],
         cwd=directory,
-        check=True,
     )
-    subprocess.run(
+    run(
         ["go", "run", os.environ["GOVULNCHECK"], "-test", ALL_GO_PACKAGES],
         cwd=directory,
-        check=True,
     )
-    subprocess.run(["go", "test", "-race", ALL_GO_PACKAGES], cwd=directory, check=True)
+    run(["go", "test", "-race", ALL_GO_PACKAGES], cwd=directory)
 
 
 def verify_sql(paths, *, capture_output=False):
     migrations = [str(p.absolute()) for p in paths if p.suffix.lower() == ".sql"]
     command = [
-        ".venv/bin/sqlfluff",
+        "sqlfluff",
         "lint",
         "--ignore-local-config",
         "--config",
@@ -136,12 +139,10 @@ def verify_sql(paths, *, capture_output=False):
         "--disable-noqa",
     ]
     if migrations:
-        subprocess.run(
-            [*command, *migrations], check=True, capture_output=capture_output
-        )
+        run([*command, *migrations], capture_output=capture_output)
     else:
         # Exercise the dialect and configuration even before the first migration.
-        subprocess.run([*command, "-"], input=b"SELECT 1;\n", check=True)
+        run([*command, "-"], input=b"SELECT 1;\n")
 
 
 if __name__ == "__main__":

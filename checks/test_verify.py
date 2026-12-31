@@ -1,9 +1,13 @@
 from contextlib import chdir
 from pathlib import Path
-import subprocess
+import os
+from subprocess import CalledProcessError  # nosec B404 - exception type only
 from tempfile import TemporaryDirectory
 import unittest
 
+from unittest.mock import patch
+
+from tools import output, run
 from verify import (
     check_files,
     check_imports,
@@ -84,9 +88,34 @@ class PolicyTest(unittest.TestCase):
                     "site", package, ["site/shared", f"site/internal/{name}/data"]
                 )
 
+    def test_tool_lookup_rejects_unknown_and_relative_programs(self):
+        with self.assertRaisesRegex(ValueError, "Unknown verification tool"):
+            run(["./git", "status"])
+        with TemporaryDirectory() as folder, chdir(folder):
+            with patch.dict(os.environ, PATH=".:"):
+                with self.assertRaisesRegex(FileNotFoundError, "No absolute"):
+                    run(["git", "--version"])
+            with patch.dict(os.environ, PATH=folder):
+                with self.assertRaisesRegex(FileNotFoundError, "Missing tool"):
+                    run(["git", "--version"])
+
+    def test_script_interpreter_ignores_relative_path_entries(self):
+        with TemporaryDirectory() as folder, chdir(folder):
+            shim = Path("node")
+            shim.write_text("#!/bin/sh\nexit 35\n")
+            shim.chmod(0o700)
+            with patch.dict(os.environ, PATH=".::" + os.environ["PATH"]):
+                self.assertRegex(output(["prettier", "--version"]), r"^\d+\.")
+
+    def test_argument_is_not_interpreted_by_a_shell(self):
+        literal = "one two; echo unexpected"
+        self.assertEqual(
+            output(["node", "-p", "process.argv[1]", literal]).strip(), literal
+        )
+
     def test_working_tree_includes_new_sources(self):
         with TemporaryDirectory() as folder, chdir(folder):
-            subprocess.run(["git", "init", "-q"], check=True)
+            run(["git", "init", "-q"])
             Path(".gitignore").write_text("ignored.py\n")
             Path("ignored.py").touch()
             Path("new.py").touch()
@@ -115,7 +144,7 @@ class PolicyTest(unittest.TestCase):
         with TemporaryDirectory() as folder:
             migration = Path(folder, "example.sql")
             migration.write_text("select 1; -- noqa\n")
-            with self.assertRaises(subprocess.CalledProcessError) as failure:
+            with self.assertRaises(CalledProcessError) as failure:
                 verify_sql([migration], capture_output=True)
             self.assertIn(b"CP01", failure.exception.stdout)
             self.assertEqual(failure.exception.returncode, 1)

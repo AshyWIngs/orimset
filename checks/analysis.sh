@@ -26,7 +26,7 @@ awk -v total="$count/$count" '/^[0-9]+ issue[(]s[)]/ {
 
 # Codacy uses the Semgrep tool ID for Opengrep. An empty tool list is not a scan.
 cli=node_modules/.bin/codacy-analysis
-"$cli" init --auto --dry-run --no-update-notifier > "$scratch/config.json"
+PATH="$PWD/.venv/bin:$PATH" "$cli" init --auto --dry-run --no-update-notifier > "$scratch/config.json"
 jq -se 'length == 1 and any(.[0].tools[];
     .toolId == "Semgrep" and (.patterns | type == "array" and length > 0 and
         all(.patternId | type == "string" and length > 0)))' \

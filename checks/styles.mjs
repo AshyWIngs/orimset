@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { json } from 'node:stream/consumers'
 import process from 'node:process'
 import { parse } from '@vue/compiler-sfc'
 import stylelint from 'stylelint'
@@ -10,9 +10,8 @@ async function checkCss(filename, code) {
     formatter: 'string',
     maxWarnings: 0,
   })
-  if (result.errored || result.maxWarningsExceeded) {
-    throw new Error(result.report)
-  }
+  if (!result.errored && !result.maxWarningsExceeded) return
+  throw new Error(result.report)
 }
 
 export async function checkStyles(filename, text) {
@@ -32,10 +31,14 @@ export async function checkStyles(filename, text) {
   )
 }
 
-if (import.meta.main) {
+export async function checkSources(sources) {
   await Promise.all(
-    process.argv.slice(2).map(async (filename) => {
-      await checkStyles(filename, await readFile(filename, 'utf8'))
-    }),
+    Object.entries(sources).map(([filename, code]) =>
+      checkStyles(filename, code),
+    ),
   )
+}
+
+if (import.meta.main) {
+  await checkSources(await json(process.stdin))
 }

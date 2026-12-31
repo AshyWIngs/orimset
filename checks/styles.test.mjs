@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { checkStyles } from './styles.mjs'
+import { checkSources, checkStyles } from './styles.mjs'
 
 test('standalone CSS rejects unknown properties', async () => {
   await checkStyles('base.css', '.card { color: red; }')
@@ -11,26 +11,26 @@ test('standalone CSS rejects unknown properties', async () => {
 })
 
 test('scoped selectors work and every Vue style block is checked', async () => {
-  const first = '<style scoped>.card :deep(a) { color: red; }</style>'
-  const second = '<style>.card { colr: blue; }</style>'
-  const view = '<template><div /></template>\n' + first
-  await checkStyles('ExampleCard.vue', view)
+  const validHtml = `<template><div /></template>
+<style scoped>.card :deep(a) { color: red; }</style>`
+  const invalidHtml = validHtml + '\n<style>.card { colr: blue; }</style>'
+  await checkSources({ 'ExampleCard.vue': validHtml })
   await assert.rejects(
-    checkStyles('ExampleCard.vue', view + '\n' + second),
+    checkSources({ 'ExampleCard.vue': invalidHtml }),
     /3:\d+.*property-no-unknown/,
   )
 })
 
 test('unsupported Vue styles and invalid components fail explicitly', async () => {
+  const malformedHtml = '<template><div></template>'
+  const lessHtml =
+    '<template><div /></template><style lang="less">.a {}</style>'
   await assert.rejects(
-    checkStyles('BadCard.vue', '<template><div></template>'),
+    checkSources({ 'BadCard.vue': malformedHtml }),
     /BadCard.vue/,
   )
   await assert.rejects(
-    checkStyles(
-      'BadCard.vue',
-      '<template><div /></template><style lang="less">.a {}</style>',
-    ),
+    checkSources({ 'BadCard.vue': lessHtml }),
     /configure a parser for less/,
   )
 })

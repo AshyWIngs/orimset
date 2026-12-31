@@ -2,17 +2,18 @@
 
 import json
 import re
-import subprocess
 from pathlib import Path
 
 import yaml
 
+from tools import output, run
+
 
 def npm_updates():
-    result = subprocess.run(
+    result = run(
         ["npm", "outdated", "--include=dev", "--depth=0", "--json"],
-        stdout=subprocess.PIPE,
-        text=True,
+        capture_stdout=True,
+        check=False,
         timeout=120,
     )
     packages = json.loads(result.stdout)
@@ -44,9 +45,8 @@ def actions(directory):
 
 def action_releases(directory):
     for repo, pin in sorted(set(actions(directory))):
-        latest = subprocess.check_output(
+        latest = output(
             ["gh", "api", f"repos/{repo}/releases/latest", "--jq", ".tag_name"],
-            text=True,
             timeout=30,
         ).strip()
         if not latest or latest == "null":

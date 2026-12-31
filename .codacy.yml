@@ -1,0 +1,6 @@
+---
+engines:
+  lizard:
+    # npm generates this dependency graph. Source length limits do not apply.
+    exclude_paths:
+      - "package-lock.json"
