@@ -31,9 +31,13 @@ jq -se 'length == 1 and any(.[0].tools[];
     .toolId == "Semgrep" and (.patterns | type == "array" and length > 0 and
         all(.patternId | type == "string" and length > 0)))' \
     "$scratch/config.json" >/dev/null || { echo 'Missing Codacy rules' >&2; exit 1; }
+# Preserve the scanner failure even if it could only write part of the report.
+status=0
 "$cli" analyze --config-file "$scratch/config.json" --tool Semgrep --fail-if-missing \
-    --no-update-notifier --output-format json > "$scratch/report.json"
-jq -c '.errors[], .issues[] | {toolId, filePath, line, patternId, message}' "$scratch/report.json"
+    --no-update-notifier --output-format json > "$scratch/report.json" || status=$?
+jq -c '.errors[], .issues[] | {toolId, filePath, line, patternId, message}' "$scratch/report.json" ||
+    (( status != 0 ))
+if (( status != 0 )); then exit "$status"; fi
 jq -se 'length == 1 and (.[0] | .errors == [] and .issues == [] and
     (.toolResults | type == "array" and length == 1) and
     (.toolResults[0] | .toolId == "Semgrep" and .status == "success" and
