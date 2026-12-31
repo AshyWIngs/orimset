@@ -12,6 +12,7 @@ while IFS= read -r -d '' file; do
         *.py|*.js|*.mjs|*.cjs|*.jsx|*.ts|*.tsx|*.vue|*.html|*.css|*.xml)
             [[ "$file" != *,* ]] || { echo "Unsupported comma in path: $file" >&2; exit 1; }
             sources+=("./$file") ;;
+        *) continue ;;
     esac
 done < "$scratch/files"
 count=${#sources[@]}
