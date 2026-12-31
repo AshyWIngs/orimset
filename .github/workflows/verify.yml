@@ -63,7 +63,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-          fetch-depth: 0
+      # JGit cannot read this repository's SHA-256 index. Scan the clean checkout.
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
@@ -71,6 +71,7 @@ jobs:
           args: >-
             -Dsonar.organization=ashywings
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.scm.disabled=true
             -Dsonar.scm.revision=${{ github.sha }}
             -Dsonar.qualitygate.wait=true
 
@@ -81,8 +82,10 @@ jobs:
     steps:
       - name: Require Codacy quality result for this commit
         run: |
-          url="https://app.codacy.com/api/v3/analysis/organizations/gh/$GITHUB_REPOSITORY/commits"
+          org="https://app.codacy.com/api/v3/analysis/organizations/gh/$GITHUB_REPOSITORY_OWNER"
+          url="$org/repositories/${GITHUB_REPOSITORY#*/}/commits"
           for attempt in {1..30}; do
+            echo "Checking Codacy ($attempt/30)"
             status=$(curl -sS --retry 2 --max-time 20 -o result.json -w '%{http_code}' "$url/$GITHUB_SHA")
             if [[ "$status" == 200 ]]; then
               jq -e --arg sha "$GITHUB_SHA" '.commit.sha == $sha' result.json
