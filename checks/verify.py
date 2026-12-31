@@ -73,7 +73,7 @@ def verify_web(paths):
         if p.suffix.lower() in {".css", ".vue"}
     }
     if styles:
-        run(["node", "checks/styles.mjs"], input=json.dumps(styles).encode())
+        run(["node", "checks/styles.mjs"], stdin_data=json.dumps(styles).encode())
 
 
 def check_imports(module, package, dependencies):
@@ -142,7 +142,7 @@ def verify_sql(paths, *, capture_output=False):
         run([*command, *migrations], capture_output=capture_output)
     else:
         # Exercise the dialect and configuration even before the first migration.
-        run([*command, "-"], input=b"SELECT 1;\n")
+        run([*command, "-"], stdin_data=b"SELECT 1;\n")
 
 
 if __name__ == "__main__":

@@ -13,13 +13,13 @@ class ReleaseTest(unittest.TestCase):
     @patch("updates.run")
     def test_outdated_is_informational_and_registry_errors_fail(self, run):
         run.return_value = CompletedProcess(
-            [], 1, '{"tool":{"current":"1.0.0","latest":"2.0.0"}}'
+            ["npm", "outdated"], 1, '{"tool":{"current":"1.0.0","latest":"2.0.0"}}'
         )
         with redirect_stdout(io.StringIO()) as report:
             npm_updates()
         self.assertIn("tool: 1.0.0 -> 2.0.0", report.getvalue())
         for status, data in [(1, '{"error":{"code":"E503"}}'), (1, "{}"), (2, "{}")]:
-            run.return_value = CompletedProcess([], status, data)
+            run.return_value = CompletedProcess(["npm", "outdated"], status, data)
             with self.assertRaises(CalledProcessError):
                 npm_updates()
 

@@ -140,6 +140,9 @@ class PolicyTest(unittest.TestCase):
             ):
                 verify_go(root)
 
+    def test_sql_config_without_migrations(self):
+        verify_sql([])
+
     def test_migration_cannot_disable_rules(self):
         with TemporaryDirectory() as folder:
             migration = Path(folder, "example.sql")

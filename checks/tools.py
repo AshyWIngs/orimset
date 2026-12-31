@@ -30,7 +30,7 @@ def run(
     cwd=None,
     capture_output=False,
     capture_stdout=False,
-    input=None,
+    stdin_data=None,
     timeout=None,
     check=True,
 ):
@@ -40,6 +40,7 @@ def run(
     if not search:
         raise FileNotFoundError("No absolute directories in PATH")
     # Only the executable is resolved. Arguments are passed verbatim, never to a shell.
+    # nosemgrep: dangerous-subprocess-use-audit
     return subprocess.run(  # nosec B603
         [executable(program, search), *arguments],
         cwd=cwd,
@@ -47,7 +48,7 @@ def run(
         check=check,
         capture_output=capture_output,
         stdout=subprocess.PIPE if capture_stdout else None,
-        input=input,
+        input=stdin_data,
         timeout=timeout,
     )
 

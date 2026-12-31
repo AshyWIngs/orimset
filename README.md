@@ -28,6 +28,8 @@ Pushes to `main` also require [SonarQube Cloud](https://sonarcloud.io/)
 and [Codacy](https://app.codacy.com/gh/AshyWIngs/orimset/dashboard) results for the pushed commit.
 Configure `SONAR_PROJECT_KEY` as a repository variable and rotate the repository secret
 `SONAR_TOKEN` before expiry. Only the pinned scanner step on main receives it.
+The scanner imports Python XML and JavaScript LCOV reports from the verification job
+for the same commit. GitHub retains this coverage artifact for one day.
 Codacy analyzes the public repository through its GitHub integration.
 
 ## Dependencies and releases
