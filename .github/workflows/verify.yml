@@ -89,6 +89,8 @@ jobs:
           args: >-
             -Dsonar.organization=ashywings
             -Dsonar.projectKey=${{ vars.SONAR_PROJECT_KEY }}
+            -Dsonar.sources=.
+            -Dsonar.python.version=3.15
             -Dsonar.tests=checks
             -Dsonar.test.inclusions=checks/test_*.py,checks/*.test.mjs
             -Dsonar.exclusions=coverage/**
