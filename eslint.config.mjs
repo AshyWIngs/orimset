@@ -13,6 +13,8 @@ export default [
     ignores: [
       'sdk/public/generated/**',
       'sdk/public/dist/**',
+      'sdk/studio/generated/**',
+      'sdk/studio/dist/**',
       '**/.venv/**',
       '**/.nuxt/**',
       '**/.output/**',
