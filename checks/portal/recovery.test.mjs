@@ -2,13 +2,12 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { log } from 'node:console'
 import { once } from 'node:events'
-import { existsSync, readdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { readdirSync, writeFileSync } from 'node:fs'
 import process from 'node:process'
 import { createInterface } from 'node:readline'
 import { test } from 'node:test'
 import { clearTimeout, setTimeout } from 'node:timers'
-import { setInterval } from 'node:timers/promises'
+import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
 
 export const spring = '/pl/articles/wiosna'
@@ -55,13 +54,9 @@ export function launchPortal(origin, cwd) {
   async function close() {
     const requested = child.kill('SIGTERM')
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000)
-    try {
-      const status = await exit
-      assert.ok(requested, 'Nuxt exited before shutdown was requested')
-      assert.deepEqual(status, [0, null], 'Nuxt failed to stop gracefully')
-    } finally {
-      clearTimeout(timeout)
-    }
+    const status = await exit.finally(() => clearTimeout(timeout))
+    assert.ok(requested, 'Nuxt exited before shutdown was requested')
+    assert.deepEqual(status, [0, null], 'Nuxt failed to stop gracefully')
   }
   return { child, ready, close }
 }
@@ -130,7 +125,6 @@ export function watchHydration(page) {
   return errors
 }
 
-const directory = process.argv[2]
 const unavailable = 'Ten artykuł jest chwilowo niedostępny.'
 const initial = {
   version: '7',
@@ -148,20 +142,20 @@ const controller = new globalThis.AbortController()
 const { signal } = controller
 
 // Bash owns all database changes. Acknowledge only fully checked phases.
-async function waitForPhase(phase) {
+function waitForPhase(phase) {
   const deadline = Date.now() + 90000
-  for await (const file of setInterval(100, join(directory, phase), {
-    signal,
-  })) {
-    if (existsSync(file)) return
+  function poll() {
+    signal.throwIfAborted()
+    if (readdirSync('.').includes(phase)) return
     assert.ok(Date.now() < deadline, 'Timed out waiting for ' + phase)
+    return delay(100, undefined, { signal }).then(poll)
   }
+  return poll()
 }
 
-function acknowledge(phase, result) {
+function logResult(phase, result) {
   signal.throwIfAborted()
   log(`Portal recovery ${phase} SSR, JS on/off: ${result}`)
-  writeFileSync(join(directory, phase + '.ok'), '', { flag: 'wx' })
 }
 
 function assertUpdated(text) {
@@ -284,23 +278,27 @@ async function verify(browser, base) {
   assertSpring(await html(base, spring, 200))
   await missingHtml(base, english, missing.en)
   await checkBoth(initial, open)
-  acknowledge('initial', 'HTTP 200 Wiosna v7, EN SSR 404')
+  logResult('initial', 'HTTP 200 Wiosna v7, EN SSR 404')
+  writeFileSync('initial.ok', '', { flag: 'wx' })
 
   await waitForPhase('switched')
   assertUpdated(await html(base, spring, 200))
   await checkBoth(updated, (page) => page.reload())
-  acknowledge('switched', 'HTTP 200 Maj v8')
+  logResult('switched', 'HTTP 200 Maj v8')
+  writeFileSync('switched.ok', '', { flag: 'wx' })
 
   await waitForPhase('outage')
   assertUnavailable(await html(base, spring, 503))
   await navigateDuringOutage(interactive.page, base)
   await checkBoth(null, open)
-  acknowledge('outage', 'HTTP 503, retry links visible')
+  logResult('outage', 'HTTP 503, retry links visible')
+  writeFileSync('outage.ok', '', { flag: 'wx' })
 
   await waitForPhase('recovered')
   assertUpdated(await html(base, spring, 200))
   await checkBoth(updated, retry)
-  acknowledge('recovered', 'retry HTTP 200 Maj v8')
+  logResult('recovered', 'retry HTTP 200 Maj v8')
+  writeFileSync('recovered.ok', '', { flag: 'wx' })
 }
 
 function abort(reason) {
@@ -315,10 +313,14 @@ async function main(t) {
     /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.API_URL),
     'Expected a loopback API URL',
   )
-  assert.deepEqual(readdirSync(directory), [])
+  const directory = process.argv[2]
+  assert.match(directory, /^\/tmp\/orimset-pg\.[a-zA-Z0-9]{8}\/recovery$/)
+  const originalCwd = process.cwd()
+  process.chdir(directory)
+  assert.deepEqual(readdirSync('.'), [])
   process.on('SIGTERM', abort)
   process.on('SIGINT', abort)
-  const server = launchPortal(process.env.API_URL)
+  const server = launchPortal(process.env.API_URL, originalCwd)
   const nuxtExited = (code, reason) => abort(`Nuxt exited (${reason ?? code})`)
   const disconnected = () => abort('Chromium disconnected')
   server.child.once('exit', nuxtExited)
