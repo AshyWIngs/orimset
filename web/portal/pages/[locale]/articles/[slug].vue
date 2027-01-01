@@ -136,4 +136,14 @@ main :deep(article p) {
 .om-button {
   justify-self: start;
 }
+
+@container (width <= 16rem) {
+  main :deep(h1) {
+    font-size: clamp(1.125rem, 13cqi, 2rem);
+  }
+
+  .om-button {
+    padding-inline: var(--om-space-2);
+  }
+}
 </style>
