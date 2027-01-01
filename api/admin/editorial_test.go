@@ -190,7 +190,7 @@ func TestRestoredApproval(t *testing.T) {
 	d := draft{Translation: Translation{
 		Locale: localePL, Slug: &slug, ModelVersion: &model.Version,
 	}}
-	restore := func(edits string, state string) {
+	restore := func(edits, state string) {
 		t.Helper()
 		if err := d.restore(model, articles, []byte(edits), nil, nil); err != nil {
 			t.Fatal(err)
