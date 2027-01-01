@@ -58,6 +58,7 @@ verify: audit analyze
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)
 	.venv/bin/python -B checks/verify.py
+	bash checks/test_postgres.sh
 	$(MAKE) content
 	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/reader.info $(DIFF_OPTS)

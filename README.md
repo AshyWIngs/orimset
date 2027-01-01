@@ -5,11 +5,22 @@ Studio session API, generated TypeScript clients and a [UI style library](ui/REA
 
 ## Local Content API
 
-Install the [verification tools](#verification) and PostgreSQL **server** binaries
-(16 or 17, including `initdb`, `pg_ctl`, `psql` and `pg_dump`), curl and OpenSSL.
-Use a non-root shell on Linux or macOS. Put the matching server bin directory
-first on PATH, e.g. `export PATH="/usr/lib/postgresql/16/bin:$PATH"` on Ubuntu
-or `export PATH="$(brew --prefix postgresql@17)/bin:$PATH"` on macOS.
+Install the [verification tools](#verification), curl, OpenSSL and the latest
+stable PostgreSQL **19.x** server and client. Use a non-root shell.
+
+- On macOS, install `brew install postgresql@19`. The harness selects
+  `$(brew --prefix postgresql@19)/bin`. The libpq package alone lacks the server.
+- On Ubuntu, install `postgresql-19` and `postgresql-client-19` from
+  [PGDG](https://www.postgresql.org/download/linux/ubuntu/).
+  The default directory on Linux is `/usr/lib/postgresql/19/bin`.
+
+No system service or PATH change is needed. For a custom installation, set
+`ORIMSET_PG_BIN` to the absolute directory containing the actual `postgres`,
+`initdb`, `pg_ctl`, `psql` and `pg_dump` executables from one build.
+`make preview`, `make studio-preview` and `make content` check the tools before
+initialization and report the running server version before migrations.
+Use a separate cluster upgrade procedure for persistent data. The schema
+upgrade below runs within PostgreSQL 19.
 
 ```sh
 make setup
@@ -50,7 +61,7 @@ uses local trust inside its private directory. Goose runs forward-only as
 
 ## Local Studio access
 
-Run `make studio-preview` after setup, with OpenSSL 3 on PATH. The harness
+Run `make studio-preview` after setup, with OpenSSL 3 or 4 on PATH. The harness
 builds the pinned Caddy modules and creates a one-day TLS certificate. It prints
 two HTTPS origins with a shared ephemeral port, a certificate path and a private
 fixture directory. Stop it with Ctrl+C to discard the database and credentials.

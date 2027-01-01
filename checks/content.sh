@@ -1,6 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+pg_bin=${ORIMSET_PG_BIN:-}
+if [[ -z $pg_bin ]]; then
+    if [[ $OSTYPE == darwin* ]]; then
+        prefix=$(brew --prefix postgresql@19) || {
+            echo 'Install the PostgreSQL 19 server with Homebrew (postgresql@19)' >&2
+            exit 1
+        }
+        pg_bin="$prefix/bin"
+    else
+        pg_bin=/usr/lib/postgresql/19/bin
+    fi
+fi
+
+# Check each executable before creating any data. Never fill gaps from PATH.
+pg_release=
+for tool in postgres initdb pg_ctl psql pg_dump; do
+    binary="$pg_bin/$tool"
+    if [[ $binary != /* || ! -f $binary || ! -x $binary || -L $binary ]]; then
+        echo "Expected a PostgreSQL 19 executable in one absolute bin directory: $binary" >&2
+        exit 1
+    fi
+    if ! version=$(LC_ALL=C "$binary" --version) ||
+        [[ $version != "$tool (PostgreSQL) "* ]]; then
+        echo "Cannot identify PostgreSQL 19 tool $binary: $version" >&2
+        exit 1
+    fi
+    release=${version#*PostgreSQL) }
+    if [[ ! $release =~ ^19\.[0-9]+([[:space:]]|$) ||
+          $release != "${pg_release:-$release}" ]]; then
+        echo "Expected PostgreSQL ${pg_release:-19.x} for $binary, found $release" >&2
+        exit 1
+    fi
+    pg_release=$release
+done
+echo "PostgreSQL tools: $pg_release in $pg_bin"
+
 # PostgreSQL Unix socket paths have a short platform limit.
 scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
 server=
@@ -17,7 +53,7 @@ cleanup() {
         wait "$server" || true
     fi
     if [[ -f $scratch/data/postmaster.pid ]]; then
-        pg_ctl -D "$scratch/data" -m fast -w stop || exit 1
+        "$pg_bin/pg_ctl" -D "$scratch/data" -m fast -w stop || exit 1
     fi
     rm -rf -- "$scratch"
 }
@@ -29,10 +65,21 @@ for key in ${!PG@}; do unset "$key"; done
 unset STUDIO_SOCKET STUDIO_AUTHORITY TEST_STUDIO_UPGRADE
 export PGHOST="$scratch" PGUSER=postgres PGDATABASE=postgres
 export PGDATA="$scratch/data" PGCLIENTENCODING=UTF8
-initdb -U postgres --encoding=UTF8 --locale=C --auth-local=trust --auth-host=reject >/dev/null
+"$pg_bin/initdb" -U postgres --encoding=UTF8 --locale=C --auth-local=trust --auth-host=reject >/dev/null
 printf "listen_addresses = ''\nunix_socket_directories = '%s'\n" "$scratch" >> "$PGDATA/postgresql.conf"
-start_db() { pg_ctl -l "$scratch/postgres.log" -w start; }
-sql() { psql -XqAt -v ON_ERROR_STOP=1 "$@"; }
+sql() { "$pg_bin/psql" -XqAt -v ON_ERROR_STOP=1 "$@"; }
+start_db() {
+    local version number
+    "$pg_bin/pg_ctl" -l "$scratch/postgres.log" -w start
+    version=$(sql -c 'SHOW server_version')
+    number=$(sql -c 'SHOW server_version_num')
+    echo "PostgreSQL server_version=$version server_version_num=$number"
+    if [[ ! $number =~ ^[0-9]{6}$ || $version != "$pg_release" ]] ||
+        (( 10#$number < 190000 || 10#$number >= 200000 )); then
+        echo "Expected PostgreSQL $pg_release (19.x), found $version ($number)" >&2
+        exit 1
+    fi
+}
 start_db
 sql <<'SQL'
 CREATE ROLE content_owner LOGIN;
@@ -65,7 +112,7 @@ fi
 migrate() { PGUSER=content_owner "$scratch/api" migrate; }
 migrate
 snapshot() {
-    pg_dump -s | sed '/^\\/d'
+    "$pg_bin/pg_dump" -s | sed '/^\\/d'
     sql -c 'TABLE public.goose_db_version'
 }
 snapshot > "$scratch/before"
@@ -94,10 +141,8 @@ drift 'REVOKE CONNECT ON DATABASE publications FROM content_reader' \
     'GRANT CONNECT ON DATABASE publications TO content_reader'
 drift 'GRANT USAGE ON SEQUENCE public.goose_db_version_id_seq TO content_reader' \
     'REVOKE USAGE ON SEQUENCE public.goose_db_version_id_seq FROM content_reader'
-if (( $(sql -c 'SHOW server_version_num') >= 170000 )); then
-    drift 'GRANT MAINTAIN ON content.translations TO content_reader' \
-        'REVOKE MAINTAIN ON content.translations FROM content_reader'
-fi
+drift 'GRANT MAINTAIN ON content.translations TO content_reader' \
+    'REVOKE MAINTAIN ON content.translations FROM content_reader'
 drift 'UPDATE public.goose_db_version SET version_id=99 WHERE version_id=1' \
     'UPDATE public.goose_db_version SET version_id=1 WHERE version_id=99'
 drift 'ALTER TABLE content.model_fields ADD COLUMN unexpected text' \
@@ -227,7 +272,7 @@ SQL
 consumer switched
 sign_in editor
 session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
-pg_ctl -m fast -w stop
+"$pg_bin/pg_ctl" -m fast -w stop
 consumer outage
 check_outage
 start_db
