@@ -22,12 +22,12 @@ for tool in postgres initdb pg_ctl psql pg_dump; do
         echo "Expected a PostgreSQL 19 executable in one absolute bin directory: $binary" >&2
         exit 1
     fi
-    if ! version=$(LC_ALL=C "$binary" --version) ||
-        [[ $version != "$tool (PostgreSQL) "* ]]; then
+    label="$tool (PostgreSQL) "
+    if ! version=$(LC_ALL=C "$binary" --version) || [[ $version != "$label"* ]]; then
         echo "Cannot identify PostgreSQL 19 tool $binary: $version" >&2
         exit 1
     fi
-    release=${version#*PostgreSQL) }
+    release=${version#"$label"}
     if [[ ! $release =~ ^19\.[0-9]+([[:space:]]|$) ||
           $release != "${pg_release:-$release}" ]]; then
         echo "Expected PostgreSQL ${pg_release:-19.x} for $binary, found $release" >&2
@@ -74,8 +74,8 @@ start_db() {
     version=$(sql -c 'SHOW server_version')
     number=$(sql -c 'SHOW server_version_num')
     echo "PostgreSQL server_version=$version server_version_num=$number"
-    if [[ ! $number =~ ^[0-9]{6}$ || $version != "$pg_release" ]] ||
-        (( 10#$number < 190000 || 10#$number >= 200000 )); then
+    if [[ ! $number =~ ^[1-9][0-9]{5}$ || $version != "$pg_release" ]] ||
+        (( number < 190000 || number >= 200000 )); then
         echo "Expected PostgreSQL $pg_release (19.x), found $version ($number)" >&2
         exit 1
     fi
