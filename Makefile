@@ -71,6 +71,6 @@ content:
 
 sdk:
 	mkdir -p coverage
-	curl -fsS "$(API_URL)/openapi.json" -o coverage/openapi.json
+	curl --noproxy 127.0.0.1 -fsS "$(API_URL)/openapi.json" -o coverage/openapi.json
 	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/openapi.json -o sdk/public/generated
 	node_modules/.bin/tsc -p sdk/public

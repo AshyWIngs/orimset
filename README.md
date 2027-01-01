@@ -25,7 +25,7 @@ or `articles/lato` with `pl` for a different model.
 In a second terminal set `API_URL` to the printed origin without `/docs`.
 
 ```sh
-curl -i "$API_URL/api/v1/content/articles/wiosna?locale=pl"
+curl --noproxy 127.0.0.1 -i "$API_URL/api/v1/content/articles/wiosna?locale=pl"
 make sdk API_URL="$API_URL"
 ```
 
