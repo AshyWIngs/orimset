@@ -2,10 +2,11 @@
   "compilerOptions": {
     "module": "NodeNext",
     "target": "ESNext",
+    "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
     "types": ["node"],
     "strict": true,
     "noEmit": true
   },
-  "include": ["session.test.ts"]
+  "include": ["session.test.ts", "editorial.test.ts"]
 }

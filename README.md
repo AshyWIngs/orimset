@@ -1,7 +1,7 @@
 # Orimset
 
 Orimset provides a read-only Content API for published translations, a separate
-Studio session API, generated TypeScript clients, a Nuxt article reader and
+Studio API for staff sessions and publishing, generated TypeScript clients, a Nuxt article reader and
 a [UI style library](ui/README.md).
 
 ## Local Content API
@@ -100,12 +100,12 @@ cookie values and CSRF tokens out of logs, command arguments and screenshots.
    `expiresAt`, a session `csrfToken` and current `permissions`. Each permission
    pairs a collection with an action. For `articles` the editor has `edit` and
    the publisher has `edit` and `publish`. Go rechecks assignments on each read.
-   No content write endpoints or sign-in screen are included.
+   Use the API or Swagger UI for sign-in.
 4. DELETE the session with its cookie, Origin and session token in
    `X-CSRF-Token`. Success (204) revokes the session and clears the cookie.
    Sessions expire after eight hours without renewal.
 
-Browsers send `Origin` automatically on same-origin POST and DELETE requests.
+Browsers send `Origin` automatically on same-origin POST, PATCH and DELETE requests.
 In Node.js, set `Origin` explicitly to the Studio HTTPS origin, including any
 non-default port and no trailing slash. A missing or mismatched origin returns
 403 (`forbidden`).
@@ -114,6 +114,68 @@ Correct malformed input on 400 (`invalid_request`). On 401 retry sign-in
 (`invalid_credentials`) or start a new session (`unauthenticated`). On 403
 (`forbidden`) check the Origin and CSRF pair. Retry after storage recovery
 on 503 (`storage_unavailable`).
+
+### Editing a collection
+
+Use the session cookie for every request. For POST and PATCH, send JSON,
+the exact Origin and the **session** token in `X-CSRF-Token`. The sign-in
+challenge cannot authorize a write. Each route below is relative to
+`/api/v1/studio/collections/{collection}`. The first six require `edit`.
+The last requires `publish` on the same collection.
+
+| Request | Result |
+| --- | --- |
+| GET `model?labelLocale=ru` | Current model version, material languages and ordered field definitions with localized labels |
+| GET `records` | Record IDs, revisions, translation states and total. Optional `locale` and `state` must match one translation. Default limit 20, maximum 100, offset 0. |
+| GET `records/{id}` | Editing model, values by language and current release metadata under `live`. Supports `labelLocale`. |
+| POST `records` | Create drafts together. The server assigns the author, ID and initial revision (201). |
+| PATCH `records/{id}` | Save one or more translations atomically and return the new revision and states (200). |
+| POST `records/{id}/translations/{locale}/ready` | Validate one translation and its address, then mark that snapshot ready (200). |
+| POST `records/{id}/translations/{locale}/publish` | Confirm the prepared slug and switch that language to its next release (200). |
+
+For example, create a record in `articles` using the current model version.
+
+```json
+{
+  "modelVersion": 1,
+  "translations": [
+    {
+      "locale": "pl",
+      "slug": "sad-o-swicie",
+      "fields": { "title": "Sad o świcie", "body": "Na trawie leży rosa." }
+    },
+    { "locale": "en", "fields": { "title": "Orchard at dawn" } }
+  ]
+}
+```
+
+Reopen the returned ID. For PATCH add `expectedRevision` to the same request
+shape. Omitted languages and keys retain their values. Explicit null clears
+an individual value or draft slug. Each save, preparation and publication
+increments the shared record revision. To prepare Polish, send
+`{"modelVersion":1,"expectedRevision":2}` after the first save. Read back
+the record as publisher, verify the language and address, then send
+`{"modelVersion":1,"expectedRevision":3,"slug":"sad-o-swicie"}` to publish.
+Use the actual revisions from your responses.
+
+The English draft stays private. Editing Polish leaves the current release
+visible until the next preparation and publication. Editing English alone
+preserves Polish readiness. Publication numbers are per translation and
+include retired releases when allocating the next number.
+
+- On 404 (`not_found`), check the collection, record and language.
+- On 409 keep local edits and reload. Reconcile `revision_conflict` with
+  the latest record, and `model_conflict` with the current field definitions.
+  For `not_ready`, review the draft and confirmed address before preparing
+  again. For `slug_conflict`, choose a free address and prepare it again.
+- On 422 (`invalid_field`), use `locale` and `key` to locate the problem.
+  The response omits the submitted value. A failed command saves no changes.
+
+The [Studio consumer](sdk/studio/consumer/editorial.test.ts) exercises both
+clients. Run `EDITORIAL_SSR=1 make content` for an additional pass with a
+single Nuxt process across publication, editing, rollback and republication.
+
+### Schema upgrades
 
 Before upgrading a version 1 database, provision the separate `studio_api`
 login with CONNECT only, without role memberships or elevated privileges.
@@ -132,6 +194,14 @@ REVOKE USAGE ON SCHEMA content FROM fixture;
 Migration 2 grants read access to accounts and assignments and read, insert
 and delete access to sessions. Only session digests are stored. The upgrade
 check compares the published rows before and after migration.
+
+Migration 3 preserves drafts, historical releases, staff sessions and assignments.
+It imports existing localized labels where available and uses field keys for
+missing labels. Imported records have no inferred author. Partial legacy drafts
+overlay compatible live values. A conflicting model requires reconciliation
+before editing. The runtime can append editorial audit entries but cannot
+change or delete them. The record, release switch and audit commit together.
+The public reader still has access only to the publications view.
 
 `make content` runs the database, HTTP and TypeScript integration checks in
 a fresh cluster, including interruption and recovery. It compares two generated

@@ -32,13 +32,19 @@ func (e Error) Send(w http.ResponseWriter) {
 func Responses(failures ...Error) map[string]*huma.Response {
 	responses := make(map[string]*huma.Response)
 	for _, e := range failures {
+		status := strconv.Itoa(e.status)
+		if response := responses[status]; response != nil {
+			code := response.Content[jsonType].Schema.Properties["code"]
+			code.Enum = append(code.Enum, e.Code)
+			continue
+		}
 		schema := &huma.Schema{
 			Type: huma.TypeObject, Required: []string{"code"}, AdditionalProperties: false,
 			Properties: map[string]*huma.Schema{
 				"code": {Type: huma.TypeString, Enum: []any{e.Code}},
 			},
 		}
-		responses[strconv.Itoa(e.status)] = &huma.Response{
+		responses[status] = &huma.Response{
 			Description: http.StatusText(e.status),
 			Content:     map[string]*huma.MediaType{jsonType: {Schema: schema}},
 		}

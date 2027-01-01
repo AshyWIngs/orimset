@@ -1,0 +1,248 @@
+package admin
+
+import (
+	"context"
+	"encoding/json/v2"
+	"errors"
+	"maps"
+
+	"github.com/jackc/pgx/v5"
+)
+
+type fieldSpec struct {
+	Key      string
+	Type     string
+	Labels   map[string]string
+	Required bool
+	Public   bool
+}
+
+type editingModel struct {
+	Version int64
+	Public  bool
+	Locales []string
+	Fields  []fieldSpec
+}
+
+func currentModel(ctx context.Context, db querier, collection string) (editingModel, error) {
+	var model editingModel
+	err := db.QueryRow(ctx, `
+SELECT m.model_version, c.is_public,
+    ARRAY(SELECT language_code FROM content.locales WHERE collection_key=$1 ORDER BY 1),
+    coalesce((
+        SELECT json_agg(json_build_object(
+            'Key',f.field_key,'Type',f.field_type,'Required',f.is_required,
+            'Public',p.is_public,'Labels',(
+                SELECT json_object_agg(l.language_code,l.field_label)
+                FROM content.field_labels l
+                WHERE l.collection_key=$1 AND l.model_version=m.model_version
+                    AND l.field_key=f.field_key
+            )
+        ) ORDER BY f.ordinal)
+        FROM content.model_fields f
+        JOIN content.fields p USING (collection_key,field_key)
+        WHERE f.collection_key=$1 AND f.model_version=m.model_version
+    ),'[]')
+FROM content.models m JOIN content.collections c USING (collection_key)
+WHERE m.collection_key=$1 AND m.is_current`, collection).
+		Scan(&model.Version, &model.Public, &model.Locales, &model.Fields)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return model, notFound
+	}
+	return model, err
+}
+
+func (m editingModel) localized(language string) Model {
+	result := Model{ModelVersion: m.Version, Locales: m.Locales, Fields: []Field{}}
+	for _, field := range m.Fields {
+		label := field.Labels[language]
+		if label == "" {
+			label = field.Key
+		}
+		result.Fields = append(result.Fields, Field{
+			Key: field.Key, Type: field.Type, Label: label,
+			Required: field.Required, Public: field.Public,
+		})
+	}
+	return result
+}
+
+func (s *service) getModel(ctx context.Context, in *modelInput) (*modelOutput, error) {
+	model, err := currentModel(ctx, s.db, in.Collection)
+	if err != nil {
+		return nil, editorialError(err)
+	}
+	return &modelOutput{Body: model.localized(in.LabelLocale)}, nil
+}
+
+func (s *service) listRecords(ctx context.Context, in *listInput) (*listOutput, error) {
+	var out listOutput
+	// Count the same scoped records even when the requested page is empty.
+	err := s.db.QueryRow(ctx, `
+WITH translations AS NOT MATERIALIZED (
+    SELECT t.record_id,t.language_code,
+        CASE WHEN t.ready_digest IS NOT NULL THEN 'ready'
+             WHEN t.draft IS NOT NULL OR r.slug IS NULL THEN 'draft'
+             ELSE 'published' END AS state,
+        CASE WHEN t.draft_model_version IS NULL THEN r.slug ELSE t.draft_slug END AS slug,
+        r.publication_version
+    FROM content.translations t
+    LEFT JOIN content.releases r ON r.translation_id=t.translation_id AND r.is_live
+    WHERE t.collection_key=$1
+), matching AS (
+    SELECT record_id,revision FROM content.records c
+    WHERE c.collection_key=$1 AND (($2='' AND $3='') OR EXISTS (
+        SELECT FROM translations t WHERE t.record_id=c.record_id
+            AND ($2='' OR t.language_code=$2) AND ($3='' OR t.state=$3)
+    ))
+), page AS (
+    SELECT * FROM matching ORDER BY record_id LIMIT $4 OFFSET $5
+)
+SELECT (SELECT count(*) FROM matching),
+    coalesce(json_agg(json_build_object(
+        'id',record_id,'revision',revision,'translations',coalesce((
+            SELECT json_agg(json_build_object(
+                'locale',language_code,'state',state,'slug',slug,
+                'publicationVersion',publication_version
+            ) ORDER BY language_code)
+            FROM translations t WHERE t.record_id=page.record_id
+        ),'[]')
+    ) ORDER BY record_id),'[]')
+FROM page`, in.Collection, in.Locale, in.State, in.Limit, in.Offset).
+		Scan(&out.Body.Total, &out.Body.Items)
+	if err != nil {
+		return nil, unavailable
+	}
+	return &out, nil
+}
+
+func (s *service) getRecord(ctx context.Context, in *recordInput) (*recordOutput, error) {
+	var out recordOutput
+	// Read revision, model, drafts and live data from the same committed snapshot.
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, s.db, options, func(tx pgx.Tx) error {
+		version, err := recordVersion(ctx, tx, in.RecordPath, false)
+		if err != nil {
+			return err
+		}
+		model, err := currentModel(ctx, tx, in.Collection)
+		if err != nil {
+			return err
+		}
+		rows, err := translations(ctx, tx, in.RecordPath, model.Version, false)
+		if err != nil {
+			return err
+		}
+		record := Record{version, model.localized(in.LabelLocale), []Translation{}}
+		for _, row := range rows {
+			record.Translations = append(record.Translations, row.Translation)
+		}
+		out.Body = record
+		return nil
+	})
+	if err != nil {
+		return nil, editorialError(err)
+	}
+	return &out, nil
+}
+
+func recordVersion(ctx context.Context, tx pgx.Tx, path RecordPath,
+	lock bool,
+) (RecordVersion, error) {
+	query := `
+SELECT revision FROM content.records
+WHERE collection_key=$1 AND record_id=$2`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	version := RecordVersion{ID: path.ID}
+	err := tx.QueryRow(ctx, query, path.Collection, path.ID).Scan(&version.Revision)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return version, notFound
+	}
+	return version, err
+}
+
+type draft struct {
+	Translation
+	id           string
+	readyDigest  []byte
+	incompatible bool
+}
+
+func translations(ctx context.Context, tx pgx.Tx, path RecordPath,
+	version int64, lock bool,
+) ([]draft, error) {
+	query := `
+SELECT t.translation_id,t.language_code,t.draft_slug,t.draft_model_version,
+    t.ready_digest,t.draft,t.private_fields,
+    CASE WHEN r.is_live THEN json_build_object(
+        'slug',r.slug,'publicationVersion',r.publication_version,'modelVersion',r.model_version
+    ) END, (
+        SELECT jsonb_object_agg(v.field_key,v.field_value)
+        FROM content.release_fields v
+        WHERE v.translation_id=t.translation_id AND v.publication_version=r.publication_version
+    )
+FROM content.translations t
+LEFT JOIN content.releases r ON r.translation_id=t.translation_id AND r.is_live
+WHERE t.collection_key=$1 AND t.record_id=$2 ORDER BY t.language_code`
+	if lock {
+		query += " FOR UPDATE OF t"
+	}
+	rows, err := tx.Query(ctx, query, path.Collection, path.ID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (draft, error) {
+		var d draft
+		var draftVersion *int64
+		var edits, private, live []byte
+		err := row.Scan(&d.id, &d.Locale, &d.Slug, &draftVersion, &d.readyDigest, &edits, &private,
+			&d.Live, &live)
+		if err != nil {
+			return d, err
+		}
+		d.restore(version, draftVersion, edits, private, live)
+		return d, nil
+	})
+}
+
+const (
+	stateDraft     = "draft"
+	stateReady     = "ready"
+	statePublished = "published"
+)
+
+func (d *draft) restore(version int64, draftVersion *int64, edits, private, live []byte) {
+	d.Fields = make(map[string]*string)
+	d.HasDraft = edits != nil
+	d.State = stateDraft
+	if d.readyDigest != nil {
+		d.State = stateReady
+	} else if !d.HasDraft && d.Live != nil {
+		d.State = statePublished
+	}
+	// A versioned draft is complete, including a possibly cleared address.
+	// Older, partial edits overlay compatible live values by key, including nulls.
+	if draftVersion != nil {
+		d.incompatible = *draftVersion != version || !d.overlay(edits)
+		return
+	}
+	if d.Live != nil {
+		d.Slug = &d.Live.Slug
+		d.incompatible = d.Live.ModelVersion != version || !d.overlay(live)
+	}
+	d.incompatible = d.incompatible || !d.overlay(private) || !d.overlay(edits)
+}
+
+func (d *draft) overlay(data []byte) bool {
+	if data == nil {
+		return true
+	}
+	var fields map[string]*string
+	if json.Unmarshal(data, &fields) != nil || fields == nil {
+		return false
+	}
+	maps.Copy(d.Fields, fields)
+	return true
+}

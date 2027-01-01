@@ -24,22 +24,67 @@ WITH runtime AS (
     SELECT c.oid, c.relname, c.relowner, c.relacl, c.relpersistence, n.nspname
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname IN ('public','content','studio')
+), installed AS (
+    SELECT CASE
+        WHEN to_regclass('studio.editorial_audit') IS NOT NULL THEN 3
+        WHEN to_regnamespace('studio') IS NOT NULL THEN 2
+        WHEN to_regnamespace('content') IS NOT NULL THEN 1
+        ELSE 0
+    END AS version
 ), grants AS (
-    SELECT o.nspname, o.relname, a.grantee::regrole::text, a.privilege_type, a.is_grantable
+    SELECT o.nspname, o.relname, NULL::text, a.grantee::regrole::text,
+           a.privilege_type, a.is_grantable
     FROM objects o CROSS JOIN LATERAL aclexplode(o.relacl) a
     WHERE a.grantee <> o.relowner
+    UNION ALL
+    SELECT o.nspname, o.relname, c.attname, a.grantee::regrole::text,
+           a.privilege_type, a.is_grantable
+    FROM objects o JOIN pg_attribute c ON c.attrelid = o.oid
+    CROSS JOIN LATERAL aclexplode(c.attacl) a
+    WHERE a.grantee <> o.relowner
 ), expected AS (
-    SELECT * FROM (VALUES
-        ('content', 'publications', 'content_reader', 'SELECT', false),
-        ('studio', 'accounts', 'studio_api', 'SELECT', false),
-        ('studio', 'assignments', 'studio_api', 'SELECT', false),
-        ('studio', 'sessions', 'studio_api', 'SELECT', false),
-        ('studio', 'sessions', 'studio_api', 'INSERT', false),
-        ('studio', 'sessions', 'studio_api', 'DELETE', false)
-    ) privileges(schema_name, relation_name, role_name, privilege_type, grantable)
-    WHERE to_regnamespace(schema_name) IS NOT NULL
+    SELECT schema_name, relation_name, column_name, role_name, privilege_type, false
+    FROM (VALUES
+        (1, 'content', 'publications', NULL, 'content_reader', 'SELECT'),
+        (2, 'studio', 'accounts', NULL, 'studio_api', 'SELECT'),
+        (2, 'studio', 'assignments', NULL, 'studio_api', 'SELECT'),
+        (2, 'studio', 'sessions', NULL, 'studio_api', 'SELECT'),
+        (2, 'studio', 'sessions', NULL, 'studio_api', 'INSERT'),
+        (2, 'studio', 'sessions', NULL, 'studio_api', 'DELETE'),
+        (3, 'studio', 'editorial_audit', 'command_name', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'login_name', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'collection_key', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'record_id', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'languages', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'previous_revision', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'new_revision', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'model_version', 'studio_api', 'INSERT'),
+        (3, 'studio', 'editorial_audit', 'publication_version', 'studio_api', 'INSERT'),
+        (3, 'content', 'collections', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'models', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'fields', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'model_fields', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'field_labels', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'locales', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'records', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'records', NULL, 'studio_api', 'INSERT'),
+        (3, 'content', 'records', 'revision', 'studio_api', 'UPDATE'),
+        (3, 'content', 'translations', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'translations', NULL, 'studio_api', 'INSERT'),
+        (3, 'content', 'translations', 'draft', 'studio_api', 'UPDATE'),
+        (3, 'content', 'translations', 'draft_slug', 'studio_api', 'UPDATE'),
+        (3, 'content', 'translations', 'draft_model_version', 'studio_api', 'UPDATE'),
+        (3, 'content', 'translations', 'ready_digest', 'studio_api', 'UPDATE'),
+        (3, 'content', 'translations', 'private_fields', 'studio_api', 'UPDATE'),
+        (3, 'content', 'releases', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'releases', NULL, 'studio_api', 'INSERT'),
+        (3, 'content', 'releases', 'is_live', 'studio_api', 'UPDATE'),
+        (3, 'content', 'release_fields', NULL, 'studio_api', 'SELECT'),
+        (3, 'content', 'release_fields', NULL, 'studio_api', 'INSERT')
+    ) privileges(since, schema_name, relation_name, column_name, role_name, privilege_type)
+    WHERE since <= (SELECT version FROM installed)
 )
-SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT NULL,
+SELECT version,
     current_user = 'content_owner'
     AND (SELECT datdba FROM pg_database WHERE datname = current_database()) = current_user::regrole
     AND NOT EXISTS (
@@ -85,7 +130,9 @@ SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT 
             AND (n.nspowner <> current_user::regrole
                 OR has_schema_privilege(r.oid, n.oid, 'CREATE,USAGE WITH GRANT OPTION')
                 OR has_schema_privilege(r.oid, n.oid, 'USAGE')
-                    <> ((n.nspname = 'content') = (r.rolname = 'content_reader')))
+                    <> (CASE WHEN n.nspname = 'content'
+                        THEN r.rolname = 'content_reader' OR version = 3
+                        ELSE r.rolname = 'studio_api' END))
     )
     AND NOT EXISTS (
         SELECT FROM objects
@@ -99,19 +146,15 @@ SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT 
                         OR relname NOT IN ('studio_baseline', 'studio_catalog')))))
     )
     AND NOT EXISTS (
-        SELECT FROM objects o JOIN pg_attribute a ON a.attrelid = o.oid
-        CROSS JOIN LATERAL aclexplode(a.attacl) acl
-        WHERE acl.grantee <> o.relowner
-    )
-    AND NOT EXISTS (
-        (TABLE grants EXCEPT TABLE expected)
+        (TABLE grants EXCEPT ALL TABLE expected)
         UNION ALL
-        (TABLE expected EXCEPT TABLE grants)
-    )`
+        (TABLE expected EXCEPT ALL TABLE grants)
+    )
+FROM installed`
 
 const installedSchema = `
 SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version)
-        = CASE WHEN $1 THEN ARRAY[0,1,2]::bigint[] ELSE ARRAY[0,1]::bigint[] END
+        = ARRAY(SELECT generate_series(0, $1::bigint))
     AND NOT EXISTS (SELECT FROM public.goose_db_version WHERE is_applied IS NOT TRUE)
     AND (SELECT count(*) FROM public.content_baseline) > 0
     AND NOT EXISTS (
@@ -131,17 +174,18 @@ SELECT (SELECT count(*) FROM public.studio_baseline) > 0
 var ErrIncompatible = errors.New("incompatible database or role privileges")
 
 func check(ctx context.Context, db *sql.DB) error {
-	var installed, studio, compatible bool
+	var version int
+	var compatible bool
 	pre := db.QueryRowContext(ctx, preflight)
-	if err := pre.Scan(&installed, &studio, &compatible); err != nil {
+	if err := pre.Scan(&version, &compatible); err != nil {
 		return err
 	}
-	if installed && compatible {
-		if err := db.QueryRowContext(ctx, installedSchema, studio).Scan(&compatible); err != nil {
+	if version >= 1 && compatible {
+		if err := db.QueryRowContext(ctx, installedSchema, version).Scan(&compatible); err != nil {
 			return err
 		}
 	}
-	if studio && compatible {
+	if version >= 2 && compatible {
 		if err := db.QueryRowContext(ctx, installedStudio).Scan(&compatible); err != nil {
 			return err
 		}
