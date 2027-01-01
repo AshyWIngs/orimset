@@ -75,11 +75,16 @@ func blank(value *string) bool {
 	}) == ""
 }
 
-func (d *draft) validate(model editingModel) error {
+// Bound the complete live address in UTF-8 bytes. Leave room for tuple
+// overhead in the unique B-tree index on standard 8 KiB PostgreSQL pages.
+const maxAddressBytes = 2048
+
+func (d *draft) validate(model editingModel, collection string) error {
 	if !model.Public {
 		return modelConflict
 	}
-	if blank(d.Slug) || !validSegment(*d.Slug) {
+	if blank(d.Slug) || !validSegment(*d.Slug) ||
+		len(collection)+len(d.Locale)+len(*d.Slug) > maxAddressBytes {
 		return invalidField(d.Locale, "slug")
 	}
 	for _, field := range model.Fields {

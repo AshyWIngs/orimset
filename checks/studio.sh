@@ -98,6 +98,9 @@ studio_consumer() {
     SCENARIO="$scenario" NODE_EXTRA_CA_CERTS="$EDGE_CERT" \
         with_credentials node --test sdk/studio/consumer/session.test.ts
     if [[ $scenario == initial ]]; then
+        # Record IDs predating Studio need not be URL segments.
+        sql -c "INSERT INTO content.records (record_id,collection_key)
+            VALUES ('archive/42','articles'), ('..','articles'), ('~Li4','articles')"
         NODE_EXTRA_CA_CERTS="$EDGE_CERT" with_credentials node --test \
             sdk/studio/consumer/editorial.test.ts
         editorial_checks

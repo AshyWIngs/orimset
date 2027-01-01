@@ -133,6 +133,10 @@ The last requires `publish` on the same collection.
 | POST `records/{id}/translations/{locale}/ready` | Validate one translation and its address, then mark that snapshot ready (200). |
 | POST `records/{id}/translations/{locale}/publish` | Confirm the prepared slug and switch that language to its next release (200). |
 
+Use the returned `pathId` in place of `{id}` when present. It safely addresses
+imported IDs containing characters such as slashes. The original `id` remains
+the identity shared with the public reader.
+
 For example, create a record in `articles` using the current model version.
 
 ```json
@@ -151,7 +155,9 @@ For example, create a record in `articles` using the current model version.
 
 Reopen the returned ID. For PATCH add `expectedRevision` to the same request
 shape. Omitted languages and keys retain their values. Explicit null clears
-an individual value or draft slug. Each save, preparation and publication
+an individual value or draft slug. At preparation, the collection key,
+language and slug together must fit in 2,048 UTF-8 bytes for the unique
+address index. Each save, preparation and publication
 increments the shared record revision. To prepare Polish, send
 `{"modelVersion":1,"expectedRevision":2}` after the first save. Read back
 the record as publisher, verify the language and address, then send

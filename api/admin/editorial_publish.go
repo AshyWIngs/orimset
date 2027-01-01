@@ -22,7 +22,7 @@ func (c *command) prepareOrPublish(ctx context.Context, tx pgx.Tx, d *draft) err
 			return notReady
 		}
 	}
-	if err := d.validate(c.model); err != nil {
+	if err := d.validate(c.model, c.path.Collection); err != nil {
 		if c.name == actionPublish {
 			return notReady
 		}

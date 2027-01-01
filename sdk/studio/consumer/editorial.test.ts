@@ -474,6 +474,32 @@ async function listChecks(actor: Actor, expected: Summary) {
   assert.deepEqual(page.items, all.items.slice(1, 2))
 }
 
+async function importedRecords(actor: Actor) {
+  const { items } = ok(await listRecords({ ...actor, path }))
+  await Promise.all(
+    ['archive/42', '..', '~Li4'].map(async (id) => {
+      const item = items.find((entry) => entry.id === id)
+      assert.ok(item?.pathId)
+      const record = await open(actor, item.pathId)
+      assert.equal(record.id, id)
+      const updated = ok(
+        await updateRecord({
+          ...actor,
+          path: article(item.pathId),
+          body: {
+            ...version(record.revision),
+            translations: [{ locale: 'pl', fields: { title: id } }],
+          },
+        }),
+      )
+      assert.equal(updated.id, id)
+      assert.equal(updated.pathId, item.pathId)
+      const reopened = await open(actor, item.pathId)
+      assert.equal(translation(reopened).fields.title, id)
+    }),
+  )
+}
+
 async function publicRead(locale: string, slug: string, status: number) {
   const result = await readContent({
     baseUrl: required('API_URL', process.env.API_URL),
@@ -637,6 +663,7 @@ await test('Edit two translations and publish only Polish', async (t) => {
   })
   assert.ok(author.headers.Cookie !== publisher.headers.Cookie)
   await existingRecords(author)
+  await importedRecords(author)
   const id = await draftChecks(author, publisher)
   const prepared = await validation(author, publisher, id)
   await listChecks(author, prepared)

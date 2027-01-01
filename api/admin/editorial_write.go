@@ -93,6 +93,9 @@ func (c *command) summary() *summaryOutput {
 // All writers serialize on the shared record, including operations on distinct
 // languages. A blocked writer must see both the winner and any intervening revocation.
 func (s *service) execute(ctx context.Context, c *command) error {
+	if err := c.path.decodeID(); err != nil {
+		return err
+	}
 	c.user = ctx.Value(accessKey{}).(staffAccess)
 	err := pgx.BeginFunc(ctx, s.db, func(tx pgx.Tx) error {
 		if err := c.open(ctx, tx); err != nil {

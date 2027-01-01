@@ -179,6 +179,20 @@ check_editorial_audit() {
         USING (translation_id) WHERE t.record_id='$id' AND f.field_key='internal_key'") == 0 ]]
 }
 
+check_address_size() {
+    local address record
+    address=$(openssl rand -hex 3000)
+    expect_command 201 red1 POST "$records" "{\"modelVersion\":1,\"translations\":[
+        {\"locale\":\"pl\",\"slug\":\"$address\",\"fields\":{\"title\":\"Sad\",\"body\":\"Jabłka.\"}}]}"
+    record=$(jq -er '.id' "$scratch/result")
+    [[ $record =~ ^[a-zA-Z0-9_-]+$ ]]
+    expect_command 422 red1 POST "$records/$record/translations/pl/ready" \
+        '{"modelVersion":1,"expectedRevision":1}'
+    jq -e '. == {code:"invalid_field",locale:"pl",key:"slug"}' "$scratch/result" >/dev/null
+    [[ $(sql -c "SELECT count(*) FROM studio.editorial_audit WHERE record_id='$record'") == 1 ]]
+    [[ $(sql -c "SELECT revision FROM content.records WHERE record_id='$record'") == 1 ]]
+}
+
 editorial_checks() (
     local records="$STUDIO_URL/api/v1/studio/collections/articles/records"
     local id record ready publish winner loser portal='' portal_pid
@@ -242,5 +256,6 @@ editorial_checks() (
     expect_command 200 pub1 POST "$publish" "$approval"
     check_publication 2 "$next" "$body"
     check_editorial_audit
+    check_address_size
     echo 'Studio concurrent writes, publication, rollback and audit verified'
 )

@@ -46,7 +46,7 @@ type CollectionPath struct {
 
 type RecordPath struct {
 	CollectionPath
-	ID string `path:"id" pattern:"^([.]*[^./][^/]*|[.]{3,})$"`
+	ID string `path:"id" pattern:"^~?[A-Za-z0-9_-]+$" doc:"Use pathId when present, else id."`
 }
 
 type modelInput struct {
@@ -83,6 +83,7 @@ type Model struct {
 
 type RecordVersion struct {
 	ID       string `json:"id"`
+	PathID   string `json:"pathId,omitempty" doc:"Alternate path segment for an opaque ID."`
 	Revision int64  `json:"revision"`
 }
 

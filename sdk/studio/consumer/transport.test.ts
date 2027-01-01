@@ -44,7 +44,7 @@ function route(request: Request) {
   const url = new URL(request.url)
   const path = url.pathname
     .replace(/\/collections\/(articles|news)\//, '/collections/{collection}/')
-    .replace(/\/records\/[a-zA-Z0-9_-]+/, '/records/{id}')
+    .replace(/\/records\/~?[a-zA-Z0-9_-]+/, '/records/{id}')
     .replace(/\/translations\/[a-z]+\//, '/translations/{locale}/')
   const target = path.startsWith(collectionPath) ? path : path + url.search
   const allowed = targets.some(

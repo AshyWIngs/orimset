@@ -2,9 +2,13 @@ package admin
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json/v2"
 	"errors"
 	"maps"
+	"regexp"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -113,10 +117,42 @@ FROM page`, in.Collection, in.Locale, in.State, in.Limit, in.Offset).
 	if err != nil {
 		return nil, unavailable
 	}
+	for i := range out.Body.Items {
+		item := &out.Body.Items[i]
+		item.PathID = alternateID(item.ID)
+	}
 	return &out, nil
 }
 
+// Existing IDs are arbitrary database strings, including dot segments and
+// slashes. Reserve ~ for the URL-safe spelling and keep the original ID in JSON.
+var simpleID = regexp.MustCompile("^[A-Za-z0-9_-]+$")
+
+func alternateID(id string) string {
+	if simpleID.MatchString(id) {
+		return ""
+	}
+	return "~" + base64.RawURLEncoding.EncodeToString([]byte(id))
+}
+
+func (p *RecordPath) decodeID() error {
+	suffix, encoded := strings.CutPrefix(p.ID, "~")
+	if !encoded {
+		return nil
+	}
+	data, err := base64.RawURLEncoding.DecodeString(suffix)
+	id := string(data)
+	if err != nil || !utf8.Valid(data) || strings.ContainsRune(id, 0) || alternateID(id) != p.ID {
+		return invalid
+	}
+	p.ID = id
+	return nil
+}
+
 func (s *service) getRecord(ctx context.Context, in *recordInput) (*recordOutput, error) {
+	if err := in.decodeID(); err != nil {
+		return nil, err
+	}
 	var out recordOutput
 	// Read revision, model, drafts and live data from the same committed snapshot.
 	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
@@ -155,7 +191,7 @@ WHERE collection_key=$1 AND record_id=$2`
 	if lock {
 		query += " FOR UPDATE"
 	}
-	version := RecordVersion{ID: path.ID}
+	version := RecordVersion{ID: path.ID, PathID: alternateID(path.ID)}
 	err := tx.QueryRow(ctx, query, path.Collection, path.ID).Scan(&version.Revision)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return version, notFound

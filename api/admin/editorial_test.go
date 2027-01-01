@@ -108,31 +108,52 @@ func TestApprovalBindsFieldsAddressAndLabels(t *testing.T) {
 }
 
 func TestPublicationValidation(t *testing.T) {
+	const collection = "articles"
 	model := textModel()
 	address := "żółć%FF?"
 	d := draft{Translation: Translation{
 		Locale: localePL, Slug: &address, Fields: map[string]*string{titleKey: &address},
 	}}
-	for _, slug := range []string{address, "a\\b", "a#b", "a?b", "%2e", "%2F"} {
+	limit := strings.Repeat("ą", (2048-len(collection)-len(localePL))/2)
+	for _, slug := range []string{limit, address, "a\\b", "a#b", "a?b", "%2e", "%2F"} {
 		d.Slug = &slug
-		if err := d.validate(model); err != nil {
+		if err := d.validate(model, collection); err != nil {
 			t.Fatal("the portal encodes literal reserved characters as segment data")
 		}
 	}
-	for _, slug := range []string{"", " ", ".", "..", "a/b", "\x00"} {
+	for _, slug := range []string{limit + "a", "", " ", ".", "..", "a/b", "\x00"} {
 		d.Slug = &slug
-		if !errors.Is(d.validate(model), invalidField(localePL, "slug")) {
+		if !errors.Is(d.validate(model, collection), invalidField(localePL, "slug")) {
 			t.Error("expected invalid publication address")
 		}
 	}
 	d.Slug = &address
 	whitespace := " \u00a0\ufeff\t"
 	d.Fields[titleKey] = &whitespace
-	if !errors.Is(d.validate(model), invalidField(localePL, titleKey)) {
+	if !errors.Is(d.validate(model, collection), invalidField(localePL, titleKey)) {
 		t.Error("required text must also be visible to the portal")
 	}
 	model.Fields[0].Public = false
-	if !errors.Is(d.validate(model), modelConflict) {
+	if !errors.Is(d.validate(model, collection), modelConflict) {
 		t.Error("a private value cannot satisfy a required release field")
+	}
+}
+
+func TestOpaqueRecordIDs(t *testing.T) {
+	for _, id := range []string{"abc-123", "archive/42", ".", "..", "~Li4", "Łódź"} {
+		segment := alternateID(id)
+		if segment == "" {
+			segment = id
+		}
+		p := RecordPath{ID: segment}
+		if !validSegment(segment) || p.decodeID() != nil || p.ID != id {
+			t.Fatal("record ID did not round trip")
+		}
+	}
+	for _, bad := range []string{"~YQ", "~AA", "~_w", "~a"} {
+		p := RecordPath{ID: bad}
+		if !errors.Is(p.decodeID(), invalid) {
+			t.Error("unexpected alias or invalid record ID")
+		}
 	}
 }
