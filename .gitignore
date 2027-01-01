@@ -33,3 +33,5 @@ __pycache__/
 .github/instructions/codacy.instructions.md
 /sdk/public/generated/
 /sdk/public/dist/
+/sdk/studio/generated/
+/sdk/studio/dist/

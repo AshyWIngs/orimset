@@ -1,15 +1,27 @@
 # Orimset
 
-Orimset provides a read-only Content API for published translations, a generated
-TypeScript client, a Nuxt article reader and a [UI style library](ui/README.md).
+Orimset provides a read-only Content API for published translations, a separate
+Studio session API, generated TypeScript clients, a Nuxt article reader and
+a [UI style library](ui/README.md).
 
 ## Local Content API
 
-Install the [verification tools](#verification) and PostgreSQL **server** binaries
-(16 or 17, including `initdb`, `pg_ctl`, `psql` and `pg_dump`), curl and OpenSSL.
-Use a non-root shell on Linux or macOS. Put the matching server bin directory
-first on PATH, e.g. `export PATH="/usr/lib/postgresql/16/bin:$PATH"` on Ubuntu
-or `export PATH="$(brew --prefix postgresql@17)/bin:$PATH"` on macOS.
+Install the [verification tools](#verification), curl, OpenSSL and the latest
+stable PostgreSQL **19.x** server and client. Use a non-root shell.
+
+- On macOS, install `brew install postgresql@19`. The harness selects
+  `$(brew --prefix postgresql@19)/bin`. The libpq package alone lacks the server.
+- On Ubuntu, install `postgresql-19` and `postgresql-client-19` from
+  [PGDG](https://www.postgresql.org/download/linux/ubuntu/).
+  The default directory on Linux is `/usr/lib/postgresql/19/bin`.
+
+No system service or PATH change is needed. For a custom installation, set
+`ORIMSET_PG_BIN` to the absolute directory containing the actual `postgres`,
+`initdb`, `pg_ctl`, `psql` and `pg_dump` executables from one build.
+`make preview`, `make studio-preview` and `make content` check the tools before
+initialization and report the running server version before migrations.
+Use a separate cluster upgrade procedure for persistent data. The schema
+upgrade below runs within PostgreSQL 19.
 
 ```sh
 make setup
@@ -45,8 +57,81 @@ Stop preview with Ctrl+C. Each invocation creates a private temporary cluster
 under `/tmp`, listens on a Unix socket only, and stops and removes its own
 cluster on exit. No external database configuration is needed. The cluster
 uses local trust inside its private directory. Goose runs forward-only as
-`content_owner`. A separate fixture role loads synthetic data. The API role
-can read only the public view. This harness is for local testing.
+`content_owner`. A separate fixture role loads synthetic data. The public role
+`content_reader` can read only the public view. This harness is for local testing.
+
+## Local Studio access
+
+Run `make studio-preview` after setup, with OpenSSL 3 or 4 on PATH. The harness
+builds the pinned Caddy modules and creates a one-day TLS certificate. It prints
+two HTTPS origins with a shared ephemeral port, a certificate path and a private
+fixture directory. Stop it with Ctrl+C to discard the database and credentials.
+No system trust or DNS changes are required for the commands below.
+
+| Address | Routes |
+| --- | --- |
+| `public.localhost` | Published content under `/api/v1/content/` |
+| `studio.localhost` | Staff access under `/api/v1/studio/` |
+
+Each host serves its own Huma contract at `/openapi.json` and Swagger UI at
+`/docs`. Caddy listens on IPv4 loopback and forwards Studio requests to a
+private Unix socket. The direct Content API URL still works for `make sdk`.
+`make preview` runs without Caddy or Studio credentials.
+
+Set `EDGE_PORT` to the printed HTTPS port and `EDGE_CERT` to the certificate path.
+
+```sh
+export STUDIO_URL="https://studio.localhost:$EDGE_PORT"
+make studio-sdk EDGE_PORT="$EDGE_PORT" EDGE_CERT="$EDGE_CERT"
+```
+
+Use the [Studio client example](sdk/studio/consumer/session.test.ts) with
+the generated `sdk/studio/dist` package. The disposable logins `editor` and
+`publisher` have random passwords in same-named private files. Keep passwords,
+cookie values and CSRF tokens out of logs, command arguments and screenshots.
+
+1. GET `/api/v1/studio/csrf` returns a cookie and a single-use `csrfToken`
+   (200). Request a new pair before each login attempt. A challenge lasts up
+   to ten minutes, with at most 4096 pending per process. Restart clears them.
+2. POST `/api/v1/studio/session` with JSON `login` and `password`, the challenge
+   cookie, exact Studio HTTPS Origin and `X-CSRF-Token`. Success (200) replaces
+   the presented session and sets a Secure, HttpOnly, SameSite=Strict host cookie.
+3. GET the session with that cookie. Both 200 responses contain `login`,
+   `expiresAt`, a session `csrfToken` and current `permissions`. Each permission
+   pairs a collection with an action. For `articles` the editor has `edit` and
+   the publisher has `edit` and `publish`. Go rechecks assignments on each read.
+   No content write endpoints or sign-in screen are included.
+4. DELETE the session with its cookie, Origin and session token in
+   `X-CSRF-Token`. Success (204) revokes the session and clears the cookie.
+   Sessions expire after eight hours without renewal.
+
+Browsers send `Origin` automatically on same-origin POST and DELETE requests.
+In Node.js, set `Origin` explicitly to the Studio HTTPS origin, including any
+non-default port and no trailing slash. A missing or mismatched origin returns
+403 (`forbidden`).
+
+Correct malformed input on 400 (`invalid_request`). On 401 retry sign-in
+(`invalid_credentials`) or start a new session (`unauthenticated`). On 403
+(`forbidden`) check the Origin and CSRF pair. Retry after storage recovery
+on 503 (`storage_unavailable`).
+
+Before upgrading a version 1 database, provision the separate `studio_api`
+login with CONNECT only, without role memberships or elevated privileges.
+
+An isolated copy of an older preview may still grant `fixture` access to
+content. Migration rejects these grants before changing the schema. On the
+copy, verify the grants against the original preview. As the grantor, revoke
+only the temporary privileges below. Then retry the migration as `content_owner`.
+
+```sql
+REVOKE SELECT, INSERT, UPDATE, DELETE
+    ON ALL TABLES IN SCHEMA content FROM fixture;
+REVOKE USAGE ON SCHEMA content FROM fixture;
+```
+
+Migration 2 grants read access to accounts and assignments and read, insert
+and delete access to sessions. Only session digests are stored. The upgrade
+check compares the published rows before and after migration.
 
 `make content` runs the database, HTTP and TypeScript integration checks in
 a fresh cluster, including interruption and recovery. It compares two generated
@@ -54,9 +139,11 @@ clients, validates responses against the live schema and records coverage.
 
 ## Article reader
 
-Keep the preview running and generate the SDK as above. From the checkout root:
+Keep `make preview` running and set `API_URL` to its printed Content API origin.
+Generate the public SDK before building the reader. From the checkout root:
 
 ```sh
+make sdk API_URL="$API_URL"
 make portal
 NUXT_API_URL="$API_URL" NITRO_HOST=127.0.0.1 NITRO_PORT=3303 node web/.output/server/index.mjs
 ```

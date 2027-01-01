@@ -59,6 +59,7 @@ verify: audit analyze
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)
 	.venv/bin/python -B checks/verify.py
+	bash checks/test_postgres.sh
 	$(MAKE) content PORTAL_TEST=1
 	.venv/bin/diff-cover coverage/portal/lcov.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
@@ -90,3 +91,15 @@ portal-test: portal
 		node --test checks/portal/article.test.mjs
 	grep -q '^SF:web/portal/server/read.ts' coverage/portal/lcov.info
 	grep -q '^SF:web/portal/pages/.*.vue' coverage/portal/lcov.info
+
+.PHONY: studio-preview studio-sdk
+studio-preview:
+	bash checks/content.sh studio
+
+studio-sdk:
+	mkdir -p coverage
+	curl --noproxy studio.localhost --cacert "$(EDGE_CERT)" \
+		--resolve "studio.localhost:$(EDGE_PORT):127.0.0.1" \
+		-fsS "$(STUDIO_URL)/openapi.json" -o coverage/studio-openapi.json
+	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/studio-openapi.json -o sdk/studio/generated
+	node_modules/.bin/tsc -p sdk/studio
