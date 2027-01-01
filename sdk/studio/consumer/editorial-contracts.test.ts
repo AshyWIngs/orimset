@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
 import type {
   CreateRecordErrors,
   UpdateRecordErrors,
@@ -15,7 +16,7 @@ import {
   operationFor,
 } from './transport.test.ts'
 
-export function contracts() {
+await test('Editorial operations declare access, statuses and conflicts', () => {
   const read = [200, 400, 401, 403, 404, 503]
   const write = [200, 400, 401, 403, 404, 409, 422, 503]
   const model = ['model_conflict'] satisfies CreateRecordErrors[409]['code'][]
@@ -62,4 +63,4 @@ export function contracts() {
       )
     }
   }
-}
+})

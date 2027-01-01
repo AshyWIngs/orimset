@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { contracts } from './editorial-contracts.test.ts'
+import './editorial-contracts.test.ts'
 import { readContent } from '../../public/dist/index.js'
 import {
   createRecord,
@@ -646,7 +646,6 @@ async function republish(
 
 await test('Edit two translations and publish only Polish', async (t) => {
   t.after(() => dispatcher.close())
-  contracts()
   const author = await signIn(editor)
   const publisher = await signIn({
     login: 'publisher',
