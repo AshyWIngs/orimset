@@ -34,7 +34,7 @@ import {
   recordsPath,
   required,
   requiredWriteHeaders,
-  schema,
+  operationFor,
   sessionCookie,
   withoutHeader,
   type Exchange,
@@ -74,7 +74,6 @@ function contracts() {
     ...ready,
     'not_ready',
   ] satisfies PublishTranslationErrors[409]['code'][]
-  const paths = schema.paths
   const operations: [string, string, number[], string[]?][] = [
     [modelPath, 'get', read],
     [recordsPath, 'get', read.filter((status) => status !== 404)],
@@ -85,7 +84,7 @@ function contracts() {
     [publishPath, 'post', write.filter((status) => status !== 422), publish],
   ]
   for (const [route, method, statuses, conflicts] of operations) {
-    const operation = paths[route][method]
+    const operation = operationFor(route, method)
     assert.deepEqual(operation.security, [{ session: [] }])
     assert.deepEqual(Object.keys(operation.responses).map(Number), statuses)
     if (!conflicts) continue
@@ -186,8 +185,7 @@ async function prepare(actor: Actor, id: string, expected: number) {
 }
 
 async function guards(author: Actor, publisher: Actor, id: string) {
-  const token = 'X-CSRF-Token'
-  const { Cookie } = author.headers
+  const { Cookie, 'X-CSRF-Token': csrf } = author.headers
   const post = (actor: Actor) => createRecord({ ...actor, path, body: draft })
   const patch = (actor: Actor) =>
     updateRecord({
@@ -195,13 +193,13 @@ async function guards(author: Actor, publisher: Actor, id: string) {
       path: article(id),
       body: { ...draft, expectedRevision: 1 },
     })
-  const challengeToken = (await challenge())[token]
+  const challengeToken = (await challenge())['X-CSRF-Token']
   const invalid = [
     { Origin: 'https://public.localhost' },
     { Origin: baseUrl + ', ' + baseUrl },
-    { [token]: publisher.headers[token] },
-    { [token]: challengeToken },
-    { [token]: author.headers[token] + ', ' + author.headers[token] },
+    { 'X-CSRF-Token': publisher.headers['X-CSRF-Token'] },
+    { 'X-CSRF-Token': challengeToken },
+    { 'X-CSRF-Token': csrf + ', ' + csrf },
   ]
   const requests = [post, patch]
   await Promise.all(

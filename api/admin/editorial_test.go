@@ -45,6 +45,11 @@ func TestLegacyPartialEdits(t *testing.T) {
 	if d.Slug != nil || len(d.Fields) != 1 {
 		t.Fatal("a complete snapshot must not restore cleared live values")
 	}
+}
+
+func TestIncompatibleEditsStayReadOnly(t *testing.T) {
+	d := draft{Translation: Translation{Live: &LiveRelease{ModelVersion: 1}}}
+	live := []byte(`{"title":"Old"}`)
 	d.restore(2, nil, nil, nil, live)
 	if !d.incompatible || d.HasDraft || d.Live == nil {
 		t.Fatal("an incompatible release must remain visible and read-only")

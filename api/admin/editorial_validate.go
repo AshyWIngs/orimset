@@ -35,13 +35,10 @@ func (d *draft) compatible(model editingModel) bool {
 	return true
 }
 
-func (d *draft) merge(model editingModel, change TranslationChange) error {
-	if !d.compatible(model) {
-		return modelConflict
-	}
+func (model editingModel) validateChange(change TranslationChange) error {
 	for key, value := range change.Fields {
 		if !model.known(key) {
-			return invalidField(d.Locale, key)
+			return invalidField(change.Locale, key)
 		}
 		if value != nil && strings.ContainsRune(*value, 0) {
 			return invalid
@@ -49,6 +46,16 @@ func (d *draft) merge(model editingModel, change TranslationChange) error {
 	}
 	if change.Slug.set && change.Slug.value != nil && strings.ContainsRune(*change.Slug.value, 0) {
 		return invalid
+	}
+	return nil
+}
+
+func (d *draft) merge(model editingModel, change TranslationChange) error {
+	if !d.compatible(model) {
+		return modelConflict
+	}
+	if err := model.validateChange(change); err != nil {
+		return err
 	}
 	fields := maps.Clone(d.Fields)
 	maps.Copy(fields, change.Fields)

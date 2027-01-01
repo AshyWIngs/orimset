@@ -24,6 +24,7 @@ import {
   port,
   required,
   requiredWriteHeaders,
+  operationFor,
   schema,
   sessionCookie,
   sessionPath,
@@ -34,9 +35,6 @@ import {
   readyPath,
   publishPath,
 } from './transport.test.ts'
-
-const csrf = schema.paths[csrfPath]
-const sessionApi = schema.paths[sessionPath]
 
 async function rejectedLogins() {
   const body = editor
@@ -142,16 +140,23 @@ await test(scenario, async (t) => {
       publishPath,
     ].sort(),
   )
-  assert.deepEqual(Object.keys(csrf.get.responses), ['200', '400'])
-  assert.deepEqual(Object.keys(sessionApi.post.responses), [
+  assert.deepEqual(Object.keys(operationFor(csrfPath, 'get').responses), [
+    '200',
+    '400',
+  ])
+  assert.deepEqual(Object.keys(operationFor(sessionPath, 'post').responses), [
     '200',
     '400',
     '401',
     '403',
     '503',
   ])
-  assert.deepEqual(Object.keys(sessionApi.get.responses), ['200', '401', '503'])
-  assert.deepEqual(Object.keys(sessionApi.delete.responses), [
+  assert.deepEqual(Object.keys(operationFor(sessionPath, 'get').responses), [
+    '200',
+    '401',
+    '503',
+  ])
+  assert.deepEqual(Object.keys(operationFor(sessionPath, 'delete').responses), [
     '204',
     '401',
     '403',

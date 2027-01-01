@@ -55,7 +55,7 @@ function route(request: Request) {
   return path
 }
 
-test('Studio transport rejects other origins, routes and methods before sending cookies', () => {
+await test('Reject unexpected Studio origins, routes and methods', () => {
   const publicHost = 'https://public.localhost:' + port
   for (const request of [
     new Request(publicHost + sessionPath),
@@ -90,7 +90,8 @@ export const localFetch: typeof fetch = async (input, init) => {
     signal: request.signal,
     body: request.body ? await request.arrayBuffer() : undefined,
   } as const
-  return fetch(request.url, options)
+  const { pathname, search } = new URL(request.url)
+  return fetch(`https://studio.localhost:${port}${pathname}${search}`, options)
 }
 export const client = { baseUrl, fetch: localFetch }
 export const editor = {
@@ -100,6 +101,14 @@ export const editor = {
 export const schema = JSON.parse(
   readFileSync('coverage/studio-openapi.json', 'utf8'),
 )
+// Resolve only own OpenAPI entries, never inherited object members.
+export function operationFor(path: string, method: string) {
+  assert.ok(Object.hasOwn(schema.paths, path))
+  const item = Reflect.get(schema.paths, path)
+  assert.ok(Object.hasOwn(item, method))
+  return Reflect.get(item, method)
+}
+
 const validator = new Ajv2020({
   strict: false,
   formats: {
@@ -124,7 +133,7 @@ export function check(
   assert.ok(request && response, 'Studio request failed')
   assert.equal(response.status, status)
   assert.ok(response.headers.get('cache-control') === 'no-store')
-  const operation = schema.paths[route(request)][request.method.toLowerCase()]
+  const operation = operationFor(route(request), request.method.toLowerCase())
   const responses = new Map(
     Object.entries<{ content?: { 'application/json': { schema: object } } }>(
       operation.responses,

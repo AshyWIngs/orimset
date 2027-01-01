@@ -18,7 +18,6 @@ prepare_studio() {
     for login in editor publisher; do
         openssl rand -hex 24 > "$scratch/$login"
     done
-    sql -1 -f api/testdata/editorial.sql
     with_credentials "$scratch/api" seed-studio
     EDGE_PORT=$(node -e '
       const server = require("node:net").createServer()
