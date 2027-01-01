@@ -171,10 +171,19 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
     assert.doesNotMatch(updated, /Wiosna|jabłonie/)
   } else {
     await directReads(base)
-    await html(base, '/pl/articles/a%5Cb', 404)
-    assert.equal(
-      state.requests.at(-1).url,
-      '/api/v1/content/articles/a%5Cb?locale=pl',
+    const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb']
+    const first = state.requests.length
+    await Promise.all(
+      encoded.map((slug) => html(base, '/pl/articles/' + slug, 404)),
+    )
+    assert.deepEqual(
+      state.requests
+        .slice(first)
+        .map(({ url }) => url)
+        .sort(),
+      encoded
+        .map((slug) => '/api/v1/content/articles/' + slug + '?locale=pl')
+        .sort(),
     )
     await readInBrowser(t, base, state)
   }
