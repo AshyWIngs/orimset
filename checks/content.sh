@@ -61,9 +61,10 @@ reject_migration() {
 }
 PGDATABASE=incompatible reject_migration
 drift() {
-    sql -c "$1"
+    local change=$1 restore=$2
+    sql -c "$change"
     reject_migration
-    sql -c "$2"
+    sql -c "$restore"
 }
 drift 'GRANT UPDATE ON content.fields TO content_reader' \
     'REVOKE UPDATE ON content.fields FROM content_reader'
@@ -96,9 +97,10 @@ for _ in {1..100}; do
     sleep 0.1
 done
 export API_URL
-address=$(cat "$scratch/address")
-[[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]]
-API_URL="http://$address"
+API_URL=$(cat "$scratch/address")
+[[ $API_URL =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+# Keep requests to the private preview off user-configured proxies.
+export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
 echo "Swagger UI: $API_URL/docs"
 

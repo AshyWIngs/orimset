@@ -7,6 +7,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -52,7 +53,8 @@ func serve(ctx context.Context) error {
 		<-ctx.Done()
 		_ = server.Close()
 	}()
-	fmt.Println(listener.Addr().String())
+	origin := url.URL{Scheme: "http", Host: listener.Addr().String()}
+	fmt.Println(origin.String())
 	if err = server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

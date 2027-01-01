@@ -105,7 +105,7 @@ jobs:
             -Dsonar.python.version=3.15
             -Dsonar.tests=checks,api,sdk/consumer
             -Dsonar.test.inclusions=checks/test_*.py,checks/*.test.mjs,api/**/*_test.go,api/testdata/*.sql,sdk/consumer/*.test.ts
-            -Dsonar.exclusions=coverage/**
+            -Dsonar.exclusions=coverage/**,.git/**
             -Dsonar.python.coverage.reportPaths=coverage/checks.xml
             -Dsonar.javascript.lcov.reportPaths=coverage/web.info,coverage/reader.info
             -Dsonar.go.coverage.reportPaths=coverage/go.out
