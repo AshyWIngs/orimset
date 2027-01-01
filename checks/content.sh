@@ -4,7 +4,14 @@ set -euo pipefail
 # PostgreSQL Unix socket paths have a short platform limit.
 scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
 server=
+edge_pid=
+mode=${1:-verify}
+source checks/studio.sh
 cleanup() {
+    if [[ -n $edge_pid ]]; then
+        kill "$edge_pid" 2>/dev/null || true
+        wait "$edge_pid" || true
+    fi
     if [[ -n $server ]]; then
         kill "$server" 2>/dev/null || true
         wait "$server" || true
@@ -19,6 +26,7 @@ trap 'exit 130' INT TERM
 
 # Never inherit a target, credentials or service configuration from the caller.
 for key in ${!PG@}; do unset "$key"; done
+unset STUDIO_SOCKET STUDIO_AUTHORITY TEST_STUDIO_UPGRADE
 export PGHOST="$scratch" PGUSER=postgres PGDATABASE=postgres
 export PGDATA="$scratch/data" PGCLIENTENCODING=UTF8
 initdb -U postgres --encoding=UTF8 --locale=C --auth-local=trust --auth-host=reject >/dev/null
@@ -30,16 +38,28 @@ sql <<'SQL'
 CREATE ROLE content_owner LOGIN;
 CREATE ROLE content_reader LOGIN;
 CREATE ROLE fixture LOGIN;
+CREATE ROLE studio_api LOGIN;
+CREATE DATABASE upgrade OWNER content_owner;
+REVOKE ALL ON DATABASE upgrade FROM public;
+GRANT CONNECT ON DATABASE upgrade TO content_reader, studio_api;
 CREATE DATABASE publications OWNER content_owner;
 CREATE DATABASE incompatible OWNER content_owner;
 REVOKE ALL ON DATABASE publications FROM public;
 REVOKE ALL ON DATABASE incompatible FROM public;
-GRANT CONNECT ON DATABASE publications TO content_reader, fixture;
+GRANT CONNECT ON DATABASE publications TO content_reader, fixture, studio_api;
 SQL
 export PGDATABASE=publications
 mkdir -p "$scratch/cov"
-export GOCOVERDIR="$scratch/cov"
+export GORACE=atexit_sleep_ms=0 GOCOVERDIR="$scratch/cov"
 (cd api && go build -race -cover -o "$scratch/api" .)
+if [[ $mode != preview ]]; then
+    (cd checks/caddy && go build -covermode=atomic -cover -o "$scratch/caddy" .)
+fi
+if [[ $mode == verify ]]; then
+    (cd api && PGUSER=content_owner PGDATABASE=upgrade TEST_STUDIO_UPGRADE=1 \
+        go test -race -cover -count=1 ./... -args -test.gocoverdir="$scratch/cov")
+    go run "$GOVULNCHECK" -mode=binary "$scratch/caddy"
+fi
 migrate() { PGUSER=content_owner "$scratch/api" migrate; }
 migrate
 snapshot() {
@@ -51,7 +71,7 @@ migrate
 snapshot > "$scratch/after"
 diff -u "$scratch/before" "$scratch/after"
 sql -d incompatible -c 'CREATE SCHEMA content'
-sql -c 'GRANT CONNECT ON DATABASE incompatible TO content_reader'
+sql -c 'GRANT CONNECT ON DATABASE incompatible TO content_reader, studio_api'
 reject_migration() {
     if migrate 2>"$scratch/migration"; then
         echo 'Accepted incompatible schema' >&2
@@ -80,15 +100,25 @@ drift 'UPDATE public.goose_db_version SET version_id=99 WHERE version_id=1' \
     'UPDATE public.goose_db_version SET version_id=1 WHERE version_id=99'
 drift 'ALTER TABLE content.model_fields ADD COLUMN unexpected text' \
     'ALTER TABLE content.model_fields DROP COLUMN unexpected'
+drift 'GRANT SELECT(password_digest) ON studio.accounts TO content_reader' \
+    'REVOKE SELECT(password_digest) ON studio.accounts FROM content_reader'
+drift 'GRANT UPDATE ON studio.sessions TO studio_api' \
+    'REVOKE UPDATE ON studio.sessions FROM studio_api'
+drift 'REVOKE DELETE ON studio.sessions FROM studio_api' \
+    'GRANT DELETE ON studio.sessions TO studio_api'
+drift 'ALTER TABLE studio.accounts ADD COLUMN unexpected text' \
+    'ALTER TABLE studio.accounts DROP COLUMN unexpected'
 index_sql=$(sql -c "SELECT pg_get_indexdef('content.one_live_address'::regclass)")
 drift 'DROP INDEX content.one_live_address' "SET ROLE content_owner; $index_sql"
 migrate
 sql <<'SQL'
-GRANT USAGE ON SCHEMA content TO fixture;
+GRANT USAGE ON SCHEMA content, studio TO fixture;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA studio TO fixture;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA content TO fixture;
 SQL
 export PGUSER=fixture
 sql -1 -f api/testdata/seed.sql
+if [[ $mode != preview ]]; then prepare_studio; fi
 "$scratch/api" > "$scratch/address" &
 server=$!
 for _ in {1..100}; do
@@ -104,7 +134,16 @@ export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
 curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
 echo "Swagger UI: $API_URL/docs"
 
-if [[ ${1:-} == preview ]]; then
+if [[ $mode != preview ]]; then
+    start_edge
+    echo "Public: $PUBLIC_URL/docs"
+    echo "Studio: $STUDIO_URL/docs"
+fi
+if [[ $mode == studio ]]; then
+    echo "Certificate: $EDGE_CERT"
+    echo "Private fixture directory: $scratch"
+fi
+if [[ $mode != verify ]]; then
     wait "$server"
     exit
 fi
@@ -130,6 +169,12 @@ if grep -Er 'internal_key|PRIVATE_LABEL|PRIVATE_VALUE|DRAFT_|admin\.|/studio/' \
     echo 'Unexpected private content in public contract' >&2
     exit 1
 fi
+check_hosts
+make studio-sdk
+cmp "$scratch/studio.json" coverage/studio-openapi.json
+node_modules/.bin/tsc -p sdk/studio/consumer
+studio_consumer initial
+check_revocation
 node_modules/.bin/tsc -p sdk/consumer
 consumer() { SCENARIO=$1 node --test sdk/consumer/consumer.test.ts; }
 node --test --experimental-test-coverage --test-coverage-include='sdk/consumer/public/*.ts' \
@@ -157,8 +202,12 @@ SQL
 consumer switched
 pg_ctl -m fast -w stop
 consumer outage
+studio_consumer outage
 start_db
 consumer switched
+kill -TERM "$edge_pid"
+wait "$edge_pid"
+edge_pid=
 kill -TERM "$server"
 wait "$server"
 server=
