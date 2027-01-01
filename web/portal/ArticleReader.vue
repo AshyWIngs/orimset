@@ -1,23 +1,19 @@
 <script setup lang="ts">
+import ArticleText from './ArticleText.vue'
 import type { Article } from './article'
 
 defineProps<{ article: Article }>()
 </script>
 
 <template>
-  <article
-    class="om-stack"
-    :data-publication-version="article.publicationVersion"
-  >
-    <h1 tabindex="-1">{{ article.title }}</h1>
+  <ArticleText :article="article">
     <p
       v-if="article.summary"
       class="article-lead"
     >
       {{ article.summary }}
     </p>
-    <p>{{ article.body }}</p>
-  </article>
+  </ArticleText>
 </template>
 
 <style scoped>

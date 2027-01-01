@@ -11,7 +11,7 @@ import {
   useRoute,
 } from '#imports'
 import { articleAddress, type ArticleResult } from '~/article'
-import ArticleFallback from '~/ArticleFallback.vue'
+import ArticleText from '~/ArticleText.vue'
 import ArticleReader from '~/ArticleReader.vue'
 import { messages } from '~/messages'
 import { articleRenderer, resolveRenderer } from '~/manifest'
@@ -21,7 +21,7 @@ definePageMeta({ key: (route) => route.path })
 const route = useRoute()
 const address = articleAddress(route.params.locale, route.params.slug)
 const labels = messages(address?.locale ?? '')
-const renderer = { reader: ArticleReader, fallback: ArticleFallback }[
+const renderer = { reader: ArticleReader, fallback: ArticleText }[
   resolveRenderer(articleRenderer)
 ]
 const initialRender = useNuxtApp().isHydrating

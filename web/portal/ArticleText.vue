@@ -10,6 +10,7 @@ defineProps<{ article: Article }>()
     :data-publication-version="article.publicationVersion"
   >
     <h1 tabindex="-1">{{ article.title }}</h1>
+    <slot />
     <p>{{ article.body }}</p>
   </article>
 </template>
