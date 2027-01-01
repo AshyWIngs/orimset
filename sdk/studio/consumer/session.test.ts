@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import {
   getCsrf,
+  getRecord,
   getSession,
   login,
   logout,
@@ -116,6 +117,26 @@ async function lifecycle(body: LoginData['body'], actions: string[]) {
   check(await logout(end), 401, 'unauthenticated')
 }
 
+async function outage() {
+  const session = required('session cookie', process.env.STUDIO_SESSION_COOKIE)
+  assert.ok(isSession(session))
+  check(
+    await getRecord({
+      ...client,
+      headers: { Cookie: session },
+      path: { collection: 'articles', id: 'r_101' },
+    }),
+    503,
+    'storage_unavailable',
+  )
+  const headers = await challenge()
+  check(
+    await login({ ...client, headers, body: editor }),
+    503,
+    'storage_unavailable',
+  )
+}
+
 const scenario = process.env.SCENARIO ?? 'initial'
 await test(scenario, async (t) => {
   t.after(() => dispatcher.close())
@@ -164,13 +185,7 @@ await test(scenario, async (t) => {
   ])
 
   if (scenario === 'outage') {
-    const headers = await challenge()
-    check(
-      await login({ ...client, headers, body: editor }),
-      503,
-      'storage_unavailable',
-    )
-    return
+    return outage()
   }
   assert.equal(scenario, 'initial')
   const malformed = await getCsrf({

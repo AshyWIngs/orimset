@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { contracts } from './editorial-contracts.test.ts'
 import { readContent } from '../../public/dist/index.js'
 import {
   createRecord,
@@ -11,11 +12,8 @@ import {
   publishTranslation,
   readyTranslation,
   updateRecord,
-  type CreateRecordErrors,
-  type UpdateRecordErrors,
-  type ReadyTranslationErrors,
-  type PublishTranslationErrors,
   type LoginData,
+  type Record,
   type UpdateRecordData,
   type Summary,
 } from '../dist/index.js'
@@ -27,14 +25,8 @@ import {
   cookie,
   dispatcher,
   editor,
-  modelPath,
-  publishPath,
-  readyPath,
-  recordPath,
-  recordsPath,
   required,
   requiredWriteHeaders,
-  operationFor,
   sessionCookie,
   withoutHeader,
   type Exchange,
@@ -57,55 +49,6 @@ const english = {
   fields: { title: 'New bridge' },
 }
 const draft = { modelVersion, translations: [polish, english] }
-
-function contracts() {
-  const read = [200, 400, 401, 403, 404, 503]
-  const write = [200, 400, 401, 403, 404, 409, 422, 503]
-  const model = ['model_conflict'] satisfies CreateRecordErrors[409]['code'][]
-  const edit = [
-    ...model,
-    'revision_conflict',
-  ] satisfies UpdateRecordErrors[409]['code'][]
-  const ready = [
-    ...edit,
-    'slug_conflict',
-  ] satisfies ReadyTranslationErrors[409]['code'][]
-  const publish = [
-    ...ready,
-    'not_ready',
-  ] satisfies PublishTranslationErrors[409]['code'][]
-  const operations: [string, string, number[], string[]?][] = [
-    [modelPath, 'get', read],
-    [recordsPath, 'get', read.filter((status) => status !== 404)],
-    [recordPath, 'get', read],
-    [recordsPath, 'post', [201, ...write.slice(1)], model],
-    [recordPath, 'patch', write, edit],
-    [readyPath, 'post', write, ready],
-    [publishPath, 'post', write.filter((status) => status !== 422), publish],
-  ]
-  for (const [route, method, statuses, conflicts] of operations) {
-    const operation = operationFor(route, method)
-    assert.deepEqual(operation.security, [{ session: [] }])
-    assert.deepEqual(Object.keys(operation.responses).map(Number), statuses)
-    if (!conflicts) continue
-    const content = operation.responses['409'].content['application/json']
-    assert.deepEqual(
-      content.schema.properties.code.enum.toSorted(),
-      conflicts.toSorted(),
-    )
-    const headers = operation.parameters.filter(
-      (p: { in: string }) => p.in === 'header',
-    )
-    for (const name of requiredWriteHeaders) {
-      assert.ok(
-        headers.some(
-          (p: { name: string; required: boolean }) =>
-            p.required && p.name.toLowerCase() === name.toLowerCase(),
-        ),
-      )
-    }
-  }
-}
 
 function ok<T>(result: Exchange & { data?: T }, status = 200) {
   check(result, status)
@@ -263,15 +206,68 @@ async function guards(author: Actor, publisher: Actor, id: string) {
 async function existingRecords(actor: Actor) {
   const spring = translation(await open(actor, 'r_101'))
   assert.equal(spring.hasDraft, true)
+  assert.equal(spring.editable, true)
+  assert.equal(spring.modelVersion, null)
+  assert.ok(spring.fields)
   assert.equal(spring.fields.title, 'DRAFT_PL')
   assert.equal(spring.fields.body, 'W parku kwitną jabłonie.')
   assert.equal(spring.fields.summary, null)
   assert.equal(spring.slug, 'wiosna')
   assert.equal(spring.live?.publicationVersion, 7)
-  const summer = translation(await open(actor, 'r_102'))
-  assert.equal(summer.hasDraft, false)
-  assert.equal(summer.live?.modelVersion, 2)
-  assert.equal(summer.live?.slug, 'lato')
+}
+
+async function rejectIncompatible(
+  actor: Actor,
+  before: Record,
+  otherChanges: Changes = [],
+) {
+  assert.equal(before.model.modelVersion, modelVersion)
+  const pl = translation(before)
+  assert.equal(pl.editable, false)
+  assert.equal(pl.modelVersion, 2)
+  assert.equal(pl.fields, null)
+  const updatePl = { locale: 'pl', fields: { title: 'Zmiana' } }
+  const translations = [...otherChanges, updatePl]
+  check(
+    await updateRecord({
+      ...actor,
+      path: article(before.id),
+      body: { ...version(before.revision), translations },
+    }),
+    409,
+    'model_conflict',
+  )
+  assert.deepEqual(await open(actor, before.id), before)
+}
+
+async function incompatibleRecords(actor: Actor) {
+  const summer = await open(actor, 'r_102')
+  const published = translation(summer)
+  assert.equal(published.hasDraft, false)
+  assert.equal(published.state, 'published')
+  assert.deepEqual(published.live, {
+    modelVersion: 2,
+    publicationVersion: 1,
+    slug: 'lato',
+  })
+  await rejectIncompatible(actor, summer)
+
+  const legacy = await open(actor, 'legacy-draft')
+  const pl = translation(legacy)
+  assert.equal(pl.hasDraft, true)
+  assert.equal(pl.state, 'draft')
+  assert.equal(pl.live, null)
+  const en = translation(legacy, 'en')
+  assert.equal(en.editable, true)
+  assert.equal(en.modelVersion, modelVersion)
+  assert.equal(en.fields?.title, 'Neighbour')
+  const updateEn = { locale: 'en', fields: { title: 'Edited neighbour' } }
+  await rejectIncompatible(actor, legacy, [updateEn])
+  const saved = await save(actor, legacy.id, legacy.revision, [updateEn])
+  const after = await open(actor, legacy.id)
+  assert.equal(after.revision, saved.revision)
+  assert.deepEqual(translation(after), pl)
+  assert.equal(translation(after, 'en').fields?.title, updateEn.fields.title)
 }
 
 async function modelChecks(actor: Actor) {
@@ -338,7 +334,7 @@ async function staleWrite(actor: Actor, id: string) {
   )
   const current = await open(actor, id)
   assert.equal(current.revision, 2)
-  assert.equal(translation(current).fields.title, title)
+  assert.equal(translation(current).fields?.title, title)
   assert.deepEqual(body, local)
 }
 
@@ -493,7 +489,7 @@ async function importedRecords(actor: Actor) {
       assert.equal(updated.id, id)
       assert.equal(updated.pathId, item.pathId)
       const reopened = await open(actor, item.pathId)
-      assert.equal(translation(reopened).fields.title, id)
+      assert.equal(translation(reopened).fields?.title, id)
     }),
   )
 }
@@ -555,7 +551,7 @@ async function publish(actor: Actor, id: string, publicationVersion: number) {
   const pl = translation(current)
   assert.equal(pl.state, 'published')
   assert.equal(pl.hasDraft, false)
-  assert.equal(pl.fields.internal_key, note)
+  assert.equal(pl.fields?.internal_key, note)
   assert.deepEqual(pl.live, { modelVersion, publicationVersion, slug })
   assert.equal(translation(current, 'en').state, 'draft')
   return result.revision
@@ -628,7 +624,7 @@ async function republish(
     { locale: 'pl', fields: { title: changed } },
   ])
   const pl = translation(await open(publisher, id))
-  assert.equal(pl.fields.title, changed)
+  assert.equal(pl.fields?.title, changed)
   assert.equal(pl.state, 'draft')
   assert.equal(pl.live?.publicationVersion, 1)
   const path = { ...article(id), locale: 'pl' }
@@ -661,6 +657,7 @@ await test('Edit two translations and publish only Polish', async (t) => {
   })
   assert.ok(author.headers.Cookie !== publisher.headers.Cookie)
   await existingRecords(author)
+  await incompatibleRecords(author)
   await importedRecords(author)
   const id = await draftChecks(author, publisher)
   const prepared = await validation(author, publisher, id)

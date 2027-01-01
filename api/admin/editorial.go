@@ -111,13 +111,22 @@ type LiveRelease struct {
 	PublicationVersion int64    `json:"publicationVersion"`
 }
 
+type TranslationFields map[string]*string
+
+// Both Huma and JSON v2 must distinguish a read-only translation from an empty form.
+func (f TranslationFields) MarshalJSON() ([]byte, error) {
+	return json.Marshal(map[string]*string(f), json.FormatNilMapAsNull(true))
+}
+
 type Translation struct {
-	Locale   string             `json:"locale"`
-	State    string             `json:"state" enum:"draft,ready,published"`
-	Slug     *string            `json:"slug"`
-	Fields   map[string]*string `json:"fields"`
-	HasDraft bool               `json:"hasDraft"`
-	Live     *LiveRelease       `json:"live"`
+	Locale       string            `json:"locale"`
+	State        string            `json:"state" enum:"draft,ready,published"`
+	Slug         *string           `json:"slug"`
+	Editable     bool              `json:"editable" doc:"Compatible with the current model."`
+	ModelVersion *int64            `json:"modelVersion" doc:"Draft or live version if known."`
+	Fields       TranslationFields `json:"fields" nullable:"true"`
+	HasDraft     bool              `json:"hasDraft"`
+	Live         *LiveRelease      `json:"live"`
 }
 
 type Record struct {
@@ -141,10 +150,23 @@ func (SlugChange) Schema(huma.Registry) *huma.Schema {
 	return &huma.Schema{Type: huma.TypeString, Nullable: true}
 }
 
+type FieldChanges map[string]*string
+
+// Only individual values can be cleared. Omission skips this method entirely.
+func (f *FieldChanges) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*map[string]*string)(f)); err != nil {
+		return err
+	}
+	if *f == nil {
+		return invalid
+	}
+	return nil
+}
+
 type TranslationChange struct {
-	Locale string             `json:"locale" pattern:"^[a-z]{2,3}$"`
-	Slug   SlugChange         `json:"slug,omitempty" doc:"Omit to preserve. Null clears it."`
-	Fields map[string]*string `json:"fields,omitempty" doc:"Omit to preserve. Null clears a key."`
+	Locale string       `json:"locale" pattern:"^[a-z]{2,3}$"`
+	Slug   SlugChange   `json:"slug,omitempty" doc:"Omit to preserve. Null clears it."`
+	Fields FieldChanges `json:"fields,omitempty" doc:"Omit to preserve. Null clears a key."`
 }
 
 type DraftChanges struct {

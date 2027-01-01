@@ -1,7 +1,6 @@
 package admin
 
 import (
-	"bytes"
 	"context"
 	"errors"
 
@@ -10,26 +9,19 @@ import (
 )
 
 func (c *command) prepareOrPublish(ctx context.Context, tx pgx.Tx, d *draft) error {
-	if !d.compatible(c.model) {
+	if !d.Editable {
 		return modelConflict
 	}
-	hash, err := d.fingerprint(c.model)
-	if err != nil {
-		return err
-	}
 	if c.name == actionPublish {
-		if !bytes.Equal(d.readyDigest, hash) || d.Slug == nil || c.confirmation != *d.Slug {
+		// State was validated from the locked draft and current model.
+		if d.State != stateReady || d.Slug == nil || c.confirmation != *d.Slug {
 			return notReady
 		}
-	}
-	if err := d.validate(c.model, c.path.Collection); err != nil {
-		if c.name == actionPublish {
-			return notReady
-		}
+	} else if err := d.validate(c.model, c.path.Collection); err != nil {
 		return err
 	}
 	var taken bool
-	err = tx.QueryRow(ctx, `
+	err := tx.QueryRow(ctx, `
 SELECT EXISTS (
     SELECT FROM content.releases
     WHERE collection_key=$1 AND language_code=$2 AND slug=$3 AND is_live AND translation_id<>$4
@@ -41,6 +33,10 @@ SELECT EXISTS (
 		return slugConflict
 	}
 	if c.name == stateReady {
+		hash, err := d.fingerprint(c.model)
+		if err != nil {
+			return err
+		}
 		d.State = stateReady
 		d.readyDigest = hash
 		return d.store(ctx, tx, c.model.Version)

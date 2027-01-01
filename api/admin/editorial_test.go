@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -31,45 +32,114 @@ func TestSessionPrecedesEditorialInputErrors(t *testing.T) {
 	}
 }
 
+func TestTranslationChanges(t *testing.T) {
+	for _, body := range []string{
+		`{"locale":"pl","fields":null}`,
+		`{"locale":"pl","fields":{"title":"New","title":null}}`,
+		`{"locale":"pl","fields":{},"fields":{}}`,
+		`{"locale":"pl","fields":{},"unknown":true}`,
+	} {
+		var change TranslationChange
+		if json.Unmarshal([]byte(body), &change, json.RejectUnknownMembers(true)) == nil {
+			t.Errorf("accepted invalid change %s", body)
+		}
+	}
+	var changes []TranslationChange
+	body := `[{"locale":"pl"},{"locale":"en","fields":{}},{"locale":"fr","fields":{"title":null}}]`
+	if err := json.Unmarshal([]byte(body), &changes); err != nil {
+		t.Fatal(err)
+	}
+	value, ok := changes[2].Fields[titleKey]
+	if changes[0].Fields != nil || changes[1].Fields == nil || !ok || value != nil {
+		t.Fatal("omission, an empty object and clearing one value must be distinct")
+	}
+}
+
 func TestLegacyPartialEdits(t *testing.T) {
-	d := draft{Translation: Translation{Live: &LiveRelease{Slug: "old", ModelVersion: 1}}}
+	model := textModel()
+	model.Fields = append(model.Fields, fieldSpec{Key: "body", Type: textType},
+		fieldSpec{Key: "summary", Type: textType})
+	d := draft{Translation: Translation{
+		Locale: localePL, Live: &LiveRelease{Slug: legacySlug, ModelVersion: 1},
+	}}
 	live := []byte(`{"title":"Old","body":"First","summary":"Prior"}`)
-	d.restore(1, nil, []byte(`{"title":"Changed","summary":null}`), nil, live)
-	if d.incompatible || !d.HasDraft || *d.Slug != "old" || *d.Fields["body"] != "First" ||
-		*d.Fields["title"] != "Changed" || d.Fields["summary"] != nil {
+	edits := []byte(`{"title":"Changed","summary":null}`)
+	if err := d.restore(model, articles, edits, nil, live); err != nil {
+		t.Fatal(err)
+	}
+	if !d.Editable || !d.HasDraft || d.ModelVersion != nil || *d.Slug != legacySlug ||
+		*d.Fields["body"] != "First" || *d.Fields["title"] != "Changed" ||
+		d.Fields["summary"] != nil {
 		t.Fatal("a partial edit must preserve omitted values and clear explicit nulls")
 	}
-	v := int64(1)
 	d.Slug = nil
-	d.restore(1, &v, []byte(`{"summary":null}`), nil, live)
+	d.ModelVersion = &model.Version
+	if err := d.restore(model, articles, []byte(`{"summary":null}`), nil, live); err != nil {
+		t.Fatal(err)
+	}
 	if d.Slug != nil || len(d.Fields) != 1 {
 		t.Fatal("a complete snapshot must not restore cleared live values")
 	}
 }
 
 func TestIncompatibleEditsStayReadOnly(t *testing.T) {
-	d := draft{Translation: Translation{Live: &LiveRelease{ModelVersion: 1}}}
-	live := []byte(`{"title":"Old"}`)
-	d.restore(2, nil, nil, nil, live)
-	if !d.incompatible || d.HasDraft || d.Live == nil {
-		t.Fatal("an incompatible release must remain visible and read-only")
+	model := textModel()
+	old := int64(2)
+	for _, tc := range []struct {
+		version *int64
+		edits   []byte
+		live    *LiveRelease
+		want    *int64
+	}{
+		{nil, nil, &LiveRelease{ModelVersion: old, Slug: legacySlug}, &old},
+		{nil, []byte(`{"title":false}`), &LiveRelease{ModelVersion: 1}, nil},
+		{nil, []byte(`{"missing":"legacy"}`), nil, nil},
+		{&old, []byte(`{"title":"Old"}`), nil, &old},
+	} {
+		d := draft{Translation: Translation{
+			Locale: localePL, ModelVersion: tc.version, Live: tc.live,
+		}}
+		if err := d.restore(model, articles, tc.edits, nil, []byte(`{"title":"Old"}`)); err != nil {
+			t.Fatal(err)
+		}
+		if d.Editable || d.Fields != nil || d.HasDraft != (tc.edits != nil) ||
+			d.Live != tc.live || !reflect.DeepEqual(tc.want, d.ModelVersion) {
+			t.Fatalf("incompatible metadata or fields: %+v", d.Translation)
+		}
+		if !errors.Is(d.merge(model, TranslationChange{}), modelConflict) {
+			t.Fatal("incompatible data must not be silently replaced")
+		}
 	}
-	d.restore(1, nil, []byte(`{"title":false}`), nil, live)
-	if !d.incompatible {
-		t.Fatal("incompatible legacy data must not be silently replaced")
+}
+
+func TestTranslationFieldsJSON(t *testing.T) {
+	for _, tc := range []struct {
+		fields TranslationFields
+		want   string
+	}{
+		{nil, `"fields":null`},
+		{TranslationFields{}, `"fields":{}`},
+	} {
+		data, err := json.Marshal(Translation{Fields: tc.fields})
+		if err != nil || !bytes.Contains(data, []byte(tc.want)) {
+			t.Fatalf("expected %s, got %s, %v", tc.want, data, err)
+		}
 	}
 }
 
 const (
-	localePL = "pl"
-	titleKey = "title"
+	textType   = "text"
+	legacySlug = "old"
+	articles   = "articles"
+	localePL   = "pl"
+	titleKey   = "title"
 )
 
 func textModel() editingModel {
 	return editingModel{
 		Version: 1, Public: true, Locales: []string{localePL},
 		Fields: []fieldSpec{{
-			Key: titleKey, Type: "text", Labels: map[string]string{localePL: "Tytuł"},
+			Key: titleKey, Type: textType, Labels: map[string]string{localePL: "Tytuł"},
 			Public: true, Required: true,
 		}},
 	}
@@ -79,7 +149,8 @@ func TestApprovalBindsFieldsAddressAndLabels(t *testing.T) {
 	model := textModel()
 	original := "Original"
 	d := draft{Translation: Translation{
-		Locale: localePL, Slug: &original, Fields: map[string]*string{titleKey: &original},
+		Locale: localePL, Slug: &original, Editable: true,
+		Fields: TranslationFields{titleKey: &original},
 	}}
 	approval, err := d.fingerprint(model)
 	if err != nil {
@@ -112,34 +183,74 @@ func TestApprovalBindsFieldsAddressAndLabels(t *testing.T) {
 	}
 }
 
+func TestRestoredApproval(t *testing.T) {
+	model := textModel()
+	slug := "slug"
+	const original = `{"title":"First"}`
+	d := draft{Translation: Translation{
+		Locale: localePL, Slug: &slug, ModelVersion: &model.Version,
+	}}
+	restore := func(edits string, state string) {
+		t.Helper()
+		if err := d.restore(model, articles, []byte(edits), nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if d.State != state {
+			t.Fatalf("expected %s after restoring draft, got %s", state, d.State)
+		}
+	}
+	approve := func() {
+		t.Helper()
+		hash, err := d.fingerprint(model)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d.readyDigest = hash
+	}
+	restore(original, stateDraft)
+	approve()
+	restore(original, stateReady)
+	restore(`{"title":"Changed"}`, stateDraft)
+	if err := d.merge(model, TranslationChange{}); err != nil || d.State != stateDraft {
+		t.Fatal("an unchanged draft must not regain stale approval on save")
+	}
+	restore(original, stateReady)
+	model.Fields[0].Labels[localePL] = "Renamed"
+	restore(original, stateDraft)
+	// Even a matching digest cannot authorize invalid publication data.
+	const empty = `{"title":" "}`
+	restore(empty, stateDraft)
+	approve()
+	restore(empty, stateDraft)
+}
+
 func TestPublicationValidation(t *testing.T) {
-	const collection = "articles"
 	model := textModel()
 	address := "żółć%FF?"
 	d := draft{Translation: Translation{
 		Locale: localePL, Slug: &address, Fields: map[string]*string{titleKey: &address},
 	}}
-	limit := strings.Repeat("ą", (2048-len(collection)-len(localePL))/2)
+	limit := strings.Repeat("ą", (2048-len(articles)-len(localePL))/2)
 	for _, slug := range []string{limit, address, "a\\b", "a#b", "a?b", "%2e", "%2F"} {
 		d.Slug = &slug
-		if err := d.validate(model, collection); err != nil {
+		if err := d.validate(model, articles); err != nil {
 			t.Fatal("the portal encodes literal reserved characters as segment data")
 		}
 	}
 	for _, slug := range []string{limit + "a", "", " ", ".", "..", "a/b", "\x00"} {
 		d.Slug = &slug
-		if !errors.Is(d.validate(model, collection), invalidField(localePL, "slug")) {
+		if !errors.Is(d.validate(model, articles), invalidField(localePL, "slug")) {
 			t.Error("expected invalid publication address")
 		}
 	}
 	d.Slug = &address
 	whitespace := " \u00a0\ufeff\t"
 	d.Fields[titleKey] = &whitespace
-	if !errors.Is(d.validate(model, collection), invalidField(localePL, titleKey)) {
+	if !errors.Is(d.validate(model, articles), invalidField(localePL, titleKey)) {
 		t.Error("required text must also be visible to the portal")
 	}
 	model.Fields[0].Public = false
-	if !errors.Is(d.validate(model, collection), modelConflict) {
+	if !errors.Is(d.validate(model, articles), modelConflict) {
 		t.Error("a private value cannot satisfy a required release field")
 	}
 }

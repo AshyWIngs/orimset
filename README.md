@@ -137,6 +137,14 @@ Use the returned `pathId` in place of `{id}` when present. It safely addresses
 imported IDs containing characters such as slashes. The original `id` remains
 the identity shared with the public reader.
 
+Check each translation's `editable` flag before displaying a form. A compatible
+translation has a `fields` object, possibly empty. An incompatible translation
+has `editable: false` and `fields: null`. Keep its metadata visible and omit
+it when saving other languages. Its `modelVersion` identifies the source
+draft or release, or is null for an unversioned draft. The current editing
+version is `model.modelVersion`. Writing an incompatible translation returns
+409 (`model_conflict`) and rolls back the entire command.
+
 For example, create a record in `articles` using the current model version.
 
 ```json
@@ -154,8 +162,10 @@ For example, create a record in `articles` using the current model version.
 ```
 
 Reopen the returned ID. For PATCH add `expectedRevision` to the same request
-shape. Omitted languages and keys retain their values. Explicit null clears
-an individual value or draft slug. At preparation, the collection key,
+shape. Omitted languages, `fields` and individual keys retain their values.
+Use `{"fields":{"summary":null}}` to clear a value or `{"slug":null}` to
+clear a draft address. A translation with `"fields":null` rejects the entire
+request with 400 (`invalid_request`). At preparation, the collection key,
 language and slug together must fit in 2,048 UTF-8 bytes for the unique
 address index. Each save, preparation and publication
 increments the shared record revision. To prepare Polish, send
@@ -166,8 +176,11 @@ Use the actual revisions from your responses.
 
 The English draft stays private. Editing Polish leaves the current release
 visible until the next preparation and publication. Editing English alone
-preserves Polish readiness. Publication numbers are per translation and
-include retired releases when allocating the next number.
+preserves Polish readiness. Changing the approved values, address, model
+or labels invalidates readiness in the record, command results and list
+filters. Prepare the translation again before publishing. Release numbers
+include retired releases. For example, a live release 7 with a retired
+release 8 advances to 9.
 
 - On 404 (`not_found`), check the collection, record and language.
 - On 409 keep local edits and reload. Reconcile `revision_conflict` with
@@ -202,7 +215,11 @@ and delete access to sessions. Only session digests are stored. The upgrade
 check compares the published rows before and after migration.
 
 Migration 3 preserves drafts, historical releases, staff sessions and assignments.
-It imports existing localized labels where available and uses field keys for
+It enables only material languages found in each collection's translations,
+including unpublished drafts. A collection without translations has an empty
+language list until configured. The Studio preview explicitly seeds Polish
+and English for articles. Label languages do not enable material languages.
+The migration imports localized labels where available and uses field keys for
 missing labels. Imported records have no inferred author. Partial legacy drafts
 overlay compatible live values. A conflicting model requires reconciliation
 before editing. The runtime can append editorial audit entries but cannot

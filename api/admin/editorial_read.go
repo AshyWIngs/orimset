@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json/v2"
@@ -81,11 +82,68 @@ func (s *service) getModel(ctx context.Context, in *modelInput) (*modelOutput, e
 
 func (s *service) listRecords(ctx context.Context, in *listInput) (*listOutput, error) {
 	var out listOutput
+	options := pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}
+	err := pgx.BeginTxFunc(ctx, s.db, options, func(tx pgx.Tx) error {
+		ids, err := readyTranslations(ctx, tx, in.Collection)
+		if err != nil {
+			return err
+		}
+		return out.Body.load(ctx, tx, in, ids)
+	})
+	if err != nil {
+		return nil, unavailable
+	}
+	for i := range out.Body.Items {
+		item := &out.Body.Items[i]
+		item.PathID = alternateID(item.ID)
+	}
+	return &out, nil
+}
+
+// Validate only approved snapshots, before filtering and counting in the same transaction.
+// The ready_snapshot constraint requires a complete versioned draft for every candidate.
+func readyTranslations(ctx context.Context, tx pgx.Tx, collection string) ([]string, error) {
+	model, err := currentModel(ctx, tx, collection)
+	if errors.Is(err, notFound) {
+		// Records remain visible even without a current editing model.
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	rows, err := tx.Query(ctx, `
+SELECT translation_id,language_code,draft_slug,draft_model_version,ready_digest,draft
+FROM content.translations
+WHERE collection_key=$1 AND ready_digest IS NOT NULL AND draft_model_version=$2`,
+		collection, model.Version)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var d draft
+		var edits []byte
+		err := rows.Scan(&d.id, &d.Locale, &d.Slug, &d.ModelVersion, &d.readyDigest, &edits)
+		if err != nil {
+			return nil, err
+		}
+		if err := d.restore(model, collection, edits, nil, nil); err != nil {
+			return nil, err
+		}
+		if d.State == stateReady {
+			ids = append(ids, d.id)
+		}
+	}
+	return ids, rows.Err()
+}
+
+func (list *RecordList) load(ctx context.Context, tx pgx.Tx, in *listInput, ids []string) error {
 	// Count the same scoped records even when the requested page is empty.
-	err := s.db.QueryRow(ctx, `
+	return tx.QueryRow(ctx, `
 WITH translations AS NOT MATERIALIZED (
     SELECT t.record_id,t.language_code,
-        CASE WHEN t.ready_digest IS NOT NULL THEN 'ready'
+        CASE WHEN t.translation_id = ANY($6::text[]) THEN 'ready'
              WHEN t.draft IS NOT NULL OR r.slug IS NULL THEN 'draft'
              ELSE 'published' END AS state,
         CASE WHEN t.draft_model_version IS NULL THEN r.slug ELSE t.draft_slug END AS slug,
@@ -112,16 +170,8 @@ SELECT (SELECT count(*) FROM matching),
             FROM translations t WHERE t.record_id=page.record_id
         ),'[]')
     ) ORDER BY record_id),'[]')
-FROM page`, in.Collection, in.Locale, in.State, in.Limit, in.Offset).
-		Scan(&out.Body.Total, &out.Body.Items)
-	if err != nil {
-		return nil, unavailable
-	}
-	for i := range out.Body.Items {
-		item := &out.Body.Items[i]
-		item.PathID = alternateID(item.ID)
-	}
-	return &out, nil
+FROM page`, in.Collection, in.Locale, in.State, in.Limit, in.Offset, ids).
+		Scan(&list.Total, &list.Items)
 }
 
 // Existing IDs are arbitrary database strings, including dot segments and
@@ -165,7 +215,7 @@ func (s *service) getRecord(ctx context.Context, in *recordInput) (*recordOutput
 		if err != nil {
 			return err
 		}
-		rows, err := translations(ctx, tx, in.RecordPath, model.Version, false)
+		rows, err := translations(ctx, tx, in.RecordPath, model, false)
 		if err != nil {
 			return err
 		}
@@ -201,13 +251,12 @@ WHERE collection_key=$1 AND record_id=$2`
 
 type draft struct {
 	Translation
-	id           string
-	readyDigest  []byte
-	incompatible bool
+	id          string
+	readyDigest []byte
 }
 
 func translations(ctx context.Context, tx pgx.Tx, path RecordPath,
-	version int64, lock bool,
+	model editingModel, lock bool,
 ) ([]draft, error) {
 	query := `
 SELECT t.translation_id,t.language_code,t.draft_slug,t.draft_model_version,
@@ -231,15 +280,14 @@ WHERE t.collection_key=$1 AND t.record_id=$2 ORDER BY t.language_code`
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (draft, error) {
 		var d draft
-		var draftVersion *int64
 		var edits, private, live []byte
-		err := row.Scan(&d.id, &d.Locale, &d.Slug, &draftVersion, &d.readyDigest, &edits, &private,
-			&d.Live, &live)
+		err := row.Scan(&d.id, &d.Locale, &d.Slug, &d.ModelVersion, &d.readyDigest,
+			&edits, &private, &d.Live, &live)
 		if err != nil {
 			return d, err
 		}
-		d.restore(version, draftVersion, edits, private, live)
-		return d, nil
+		err = d.restore(model, path.Collection, edits, private, live)
+		return d, err
 	})
 }
 
@@ -249,26 +297,47 @@ const (
 	statePublished = "published"
 )
 
-func (d *draft) restore(version int64, draftVersion *int64, edits, private, live []byte) {
-	d.Fields = make(map[string]*string)
+func (d *draft) restore(model editingModel, collection string, edits, private, live []byte) error {
 	d.HasDraft = edits != nil
 	d.State = stateDraft
-	if d.readyDigest != nil {
-		d.State = stateReady
-	} else if !d.HasDraft && d.Live != nil {
+	if !d.HasDraft && d.Live != nil {
 		d.State = statePublished
 	}
-	// A versioned draft is complete, including a possibly cleared address.
-	// Older, partial edits overlay compatible live values by key, including nulls.
-	if draftVersion != nil {
-		d.incompatible = *draftVersion != version || !d.overlay(edits)
-		return
+	d.Editable = d.restoreFields(model.Version, edits, private, live) && d.compatible(model)
+	if !d.Editable {
+		d.Fields = nil
+		return nil
 	}
+	if d.readyDigest == nil || d.validate(model, collection) != nil {
+		return nil
+	}
+	hash, err := d.fingerprint(model)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(d.readyDigest, hash) {
+		d.State = stateReady
+	}
+	return nil
+}
+
+func (d *draft) restoreFields(version int64, edits, private, live []byte) bool {
+	d.Fields = make(TranslationFields)
+	// A versioned draft is complete, including a possibly cleared address.
+	if d.ModelVersion != nil {
+		return *d.ModelVersion == version && d.overlay(edits)
+	}
+	// A legacy draft overlays live data but has no known model version of its own.
 	if d.Live != nil {
 		d.Slug = &d.Live.Slug
-		d.incompatible = d.Live.ModelVersion != version || !d.overlay(live)
+		if !d.HasDraft {
+			d.ModelVersion = &d.Live.ModelVersion
+		}
+		if d.Live.ModelVersion != version || !d.overlay(live) {
+			return false
+		}
 	}
-	d.incompatible = d.incompatible || !d.overlay(private) || !d.overlay(edits)
+	return d.overlay(private) && d.overlay(edits)
 }
 
 func (d *draft) overlay(data []byte) bool {

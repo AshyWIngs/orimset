@@ -98,10 +98,23 @@ studio_consumer() {
         with_credentials node --test sdk/studio/consumer/session.test.ts
     if [[ $scenario == initial ]]; then
         # Record IDs predating Studio need not be URL segments.
-        sql -c "INSERT INTO content.records (record_id,collection_key)
-            VALUES ('archive/42','articles'), ('..','articles'), ('~Li4','articles')"
+        sql -1 <<'SQL'
+INSERT INTO content.records (record_id,collection_key) VALUES
+    ('archive/42','articles'), ('..','articles'), ('~Li4','articles'), ('legacy-draft','articles');
+INSERT INTO content.translations
+    (translation_id,collection_key,record_id,language_code,draft,draft_model_version)
+VALUES
+    ('legacy-pl','articles','legacy-draft','pl','{"title":"Żniwa","illustration":{"id":3}}',2),
+    ('legacy-en','articles','legacy-draft','en','{"title":"Neighbour"}',1);
+SQL
+        local legacy="SELECT to_jsonb(t) FROM content.translations t
+            WHERE translation_id IN ('tr_203','legacy-pl') ORDER BY translation_id"
+        sql -c "$legacy" > "$scratch/legacy"
         NODE_EXTRA_CA_CERTS="$EDGE_CERT" with_credentials node --test \
             sdk/studio/consumer/editorial.test.ts
+        sql -c "$legacy" | cmp "$scratch/legacy" -
+        [[ $(sql -c "SELECT languages FROM studio.editorial_audit
+            WHERE record_id IN ('r_102','legacy-draft')") == '{en}' ]]
         editorial_checks
     fi
 }
@@ -138,6 +151,7 @@ check_revocation() {
     session -f | jq -e 'any(.permissions[]; .action=="publish")' >/dev/null
     sql -c "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'"
     session -f | jq -e '.permissions == [{"collection":"articles","action":"edit"}]' >/dev/null
+    check_demoted_publisher
     sql -c "DELETE FROM studio.assignments WHERE login_name='publisher'"
     expect_denied_editorial 403
     session -f | jq -e '.permissions == []' >/dev/null
@@ -151,5 +165,7 @@ check_outage() {
     [[ $(session -X DELETE -H "@$scratch/token" -H "Origin: $STUDIO_URL" \
         "${status_only[@]}") == 503 ]]
     expect_denied_editorial 503
-    studio_consumer outage
+    local cookie
+    cookie=$(awk '$6=="__Host-studio-session" {print $6 "=" $7}' "$scratch/cookies")
+    STUDIO_SESSION_COOKIE="$cookie" studio_consumer outage
 }

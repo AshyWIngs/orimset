@@ -24,7 +24,7 @@ func (m editingModel) known(key string) bool {
 }
 
 func (d *draft) compatible(model editingModel) bool {
-	if d.incompatible || !slices.Contains(model.Locales, d.Locale) {
+	if !model.supported() || !slices.Contains(model.Locales, d.Locale) {
 		return false
 	}
 	for key := range d.Fields {
@@ -51,7 +51,7 @@ func (model editingModel) validateChange(change TranslationChange) error {
 }
 
 func (d *draft) merge(model editingModel, change TranslationChange) error {
-	if !d.compatible(model) {
+	if !d.Editable {
 		return modelConflict
 	}
 	if err := model.validateChange(change); err != nil {
@@ -68,9 +68,8 @@ func (d *draft) merge(model editingModel, change TranslationChange) error {
 	}
 	d.Fields = fields
 	d.HasDraft = true
-	d.State = stateDraft
-	if d.readyDigest != nil {
-		d.State = stateReady
+	if d.State != stateReady || d.readyDigest == nil {
+		d.State = stateDraft
 	}
 	return nil
 }

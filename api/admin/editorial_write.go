@@ -149,7 +149,7 @@ INSERT INTO content.records (record_id,collection_key,created_by)
 VALUES ($1,$2,$3)`, c.path.ID, c.path.Collection, c.user.login)
 		return err
 	}
-	c.drafts, err = translations(ctx, tx, c.path, model.Version, true)
+	c.drafts, err = translations(ctx, tx, c.path, model, true)
 	return err
 }
 
@@ -211,8 +211,10 @@ func (c *command) save(ctx context.Context, tx pgx.Tx, change TranslationChange)
 	d := c.find(change.Locale)
 	if d == nil {
 		c.drafts = append(c.drafts, draft{
-			id:          rand.Text(),
-			Translation: Translation{Locale: change.Locale, Fields: make(map[string]*string)},
+			id: rand.Text(),
+			Translation: Translation{
+				Locale: change.Locale, Editable: true, Fields: make(TranslationFields),
+			},
 		})
 		d = &c.drafts[len(c.drafts)-1]
 		_, err := tx.Exec(ctx, `

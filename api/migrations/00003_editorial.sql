@@ -74,7 +74,7 @@ COMMENT ON COLUMN content.translations.draft_slug IS
 COMMENT ON COLUMN content.translations.draft_model_version IS
 'Draft snapshot model. NULL without a draft or for legacy partial edits.';
 COMMENT ON COLUMN content.translations.ready_digest IS
-'Digest of approved draft, model, labels and address. NULL unless ready.';
+'Approval digest. NULL if unset. Revalidate draft and model on read.';
 COMMENT ON COLUMN content.translations.private_fields IS
 'Editorial values retained on publication. NULL until first captured.';
 
@@ -117,13 +117,7 @@ COMMENT ON COLUMN content.field_labels.language_code IS
 
 -- Preserve existing language coverage, including unpublished translations.
 INSERT INTO content.locales (collection_key, language_code)
-SELECT
-    c.collection_key,
-    l.language_code
-FROM content.collections AS c
-CROSS JOIN (VALUES ('pl'), ('en')) AS l (language_code)
-UNION
-SELECT
+SELECT DISTINCT
     collection_key,
     language_code
 FROM content.translations;

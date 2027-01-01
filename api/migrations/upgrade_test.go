@@ -133,7 +133,14 @@ func upgradeStudio(t *testing.T, db *sql.DB, exec func(string), reject func()) {
 INSERT INTO studio.accounts VALUES ('writer', repeat('x',16)::bytea, repeat('y',32)::bytea);
 INSERT INTO studio.assignments VALUES ('writer','articles','editor');
 INSERT INTO studio.sessions VALUES (repeat('s',32)::bytea,'writer',now() + '1h');
-INSERT INTO content.translations VALUES ('tr_fr','news','r_103','fr','{"title":"Nouvelle"}');
+INSERT INTO content.collections VALUES ('fr_only',true),('empty',true);
+INSERT INTO content.models VALUES ('fr_only',1,true),('empty',1,true);
+INSERT INTO content.fields VALUES ('fr_only','title',true);
+INSERT INTO content.model_fields VALUES ('fr_only',1,'title',1,'text',true);
+INSERT INTO content.records VALUES ('r_fr','fr_only');
+INSERT INTO content.translations VALUES
+    ('tr_fr','news','r_103','fr','{"title":"Nouvelle"}'),
+    ('tr_fr_only','fr_only','r_fr','fr','{"title":"Brouillon"}');
 `)
 	before := studioSnapshot(t, db)
 	exec("GRANT USAGE ON SCHEMA studio TO studio_api WITH GRANT OPTION")
@@ -151,6 +158,7 @@ INSERT INTO content.translations VALUES ('tr_fr','news','r_103','fr','{"title":"
 	if err := Up(ctx); err != nil {
 		t.Fatal(err)
 	}
+	checkEditorialDefaults(t, db)
 	checkEditorialGrants(exec, reject)
 	if err := Up(ctx); err != nil {
 		t.Fatal(err)
@@ -224,14 +232,20 @@ SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version)
     AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
         WHERE collection_key = 'articles') = ARRAY['en','pl']
     AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
-        WHERE collection_key = 'news') = ARRAY['en','fr','pl']
+        WHERE collection_key = 'news') = ARRAY['fr','pl']
+    AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
+        WHERE collection_key = 'fr_only') = ARRAY['fr']
+    AND NOT EXISTS (SELECT FROM content.locales WHERE collection_key = 'empty')
     AND (SELECT field_label FROM content.field_labels WHERE collection_key = 'articles'
         AND model_version = 1 AND field_key = 'title' AND language_code = 'pl') = 'Tytuł'
     AND (SELECT field_label FROM content.field_labels WHERE collection_key = 'articles'
         AND model_version = 1 AND field_key = 'title' AND language_code = 'ru') = 'title'
     AND NOT EXISTS (
         SELECT m.collection_key, m.model_version, m.field_key, l.language_code
-        FROM content.model_fields m CROSS JOIN (VALUES ('ru'),('pl'),('en')) l(language_code)
+        FROM content.model_fields m JOIN (
+            SELECT collection_key, language_code FROM content.locales
+            UNION SELECT collection_key, 'ru' FROM content.collections
+        ) l USING (collection_key)
         EXCEPT SELECT collection_key, model_version, field_key, language_code
         FROM content.field_labels
     )`).Scan(&initialized)
