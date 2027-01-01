@@ -31,3 +31,5 @@ __pycache__/
 .venv/
 .ruff_cache/
 .github/instructions/codacy.instructions.md
+/sdk/public/generated/
+/sdk/public/dist/

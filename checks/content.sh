@@ -1,0 +1,179 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# PostgreSQL Unix socket paths have a short platform limit.
+scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
+server=
+cleanup() {
+    if [[ -n $server ]]; then
+        kill "$server" 2>/dev/null || true
+        wait "$server" || true
+    fi
+    if [[ -f $scratch/data/postmaster.pid ]]; then
+        pg_ctl -D "$scratch/data" -m fast -w stop || exit 1
+    fi
+    rm -rf -- "$scratch"
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# Never inherit a target, credentials or service configuration from the caller.
+for key in ${!PG@}; do unset "$key"; done
+export PGHOST="$scratch" PGUSER=postgres PGDATABASE=postgres
+export PGDATA="$scratch/data" PGCLIENTENCODING=UTF8
+initdb -U postgres --encoding=UTF8 --locale=C --auth-local=trust --auth-host=reject >/dev/null
+printf "listen_addresses = ''\nunix_socket_directories = '%s'\n" "$scratch" >> "$PGDATA/postgresql.conf"
+start_db() { pg_ctl -l "$scratch/postgres.log" -w start; }
+sql() { psql -XqAt -v ON_ERROR_STOP=1 "$@"; }
+start_db
+sql <<'SQL'
+CREATE ROLE content_owner LOGIN;
+CREATE ROLE content_reader LOGIN;
+CREATE ROLE fixture LOGIN;
+CREATE DATABASE publications OWNER content_owner;
+CREATE DATABASE incompatible OWNER content_owner;
+REVOKE ALL ON DATABASE publications FROM public;
+REVOKE ALL ON DATABASE incompatible FROM public;
+GRANT CONNECT ON DATABASE publications TO content_reader, fixture;
+SQL
+export PGDATABASE=publications
+mkdir -p "$scratch/cov"
+export GOCOVERDIR="$scratch/cov"
+(cd api && go build -race -cover -o "$scratch/api" .)
+migrate() { PGUSER=content_owner "$scratch/api" migrate; }
+migrate
+snapshot() {
+    pg_dump -s | sed '/^\\/d'
+    sql -c 'TABLE public.goose_db_version'
+}
+snapshot > "$scratch/before"
+migrate
+snapshot > "$scratch/after"
+diff -u "$scratch/before" "$scratch/after"
+sql -d incompatible -c 'CREATE SCHEMA content'
+sql -c 'GRANT CONNECT ON DATABASE incompatible TO content_reader'
+reject_migration() {
+    if migrate 2>"$scratch/migration"; then
+        echo 'Accepted incompatible schema' >&2
+        exit 1
+    fi
+    grep -q 'incompatible database or role privileges' "$scratch/migration"
+}
+PGDATABASE=incompatible reject_migration
+drift() {
+    local change=$1 restore=$2
+    sql -c "$change"
+    reject_migration
+    sql -c "$restore"
+}
+drift 'GRANT UPDATE ON content.fields TO content_reader' \
+    'REVOKE UPDATE ON content.fields FROM content_reader'
+drift 'REVOKE CONNECT ON DATABASE publications FROM content_reader' \
+    'GRANT CONNECT ON DATABASE publications TO content_reader'
+drift 'GRANT USAGE ON SEQUENCE public.goose_db_version_id_seq TO content_reader' \
+    'REVOKE USAGE ON SEQUENCE public.goose_db_version_id_seq FROM content_reader'
+if (( $(sql -c 'SHOW server_version_num') >= 170000 )); then
+    drift 'GRANT MAINTAIN ON content.translations TO content_reader' \
+        'REVOKE MAINTAIN ON content.translations FROM content_reader'
+fi
+drift 'UPDATE public.goose_db_version SET version_id=99 WHERE version_id=1' \
+    'UPDATE public.goose_db_version SET version_id=1 WHERE version_id=99'
+drift 'ALTER TABLE content.model_fields ADD COLUMN unexpected text' \
+    'ALTER TABLE content.model_fields DROP COLUMN unexpected'
+index_sql=$(sql -c "SELECT pg_get_indexdef('content.one_live_address'::regclass)")
+drift 'DROP INDEX content.one_live_address' "SET ROLE content_owner; $index_sql"
+migrate
+sql <<'SQL'
+GRANT USAGE ON SCHEMA content TO fixture;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA content TO fixture;
+SQL
+export PGUSER=fixture
+sql -1 -f api/testdata/seed.sql
+"$scratch/api" > "$scratch/address" &
+server=$!
+for _ in {1..100}; do
+    if [[ -s $scratch/address ]]; then break; fi
+    kill -0 "$server"
+    sleep 0.1
+done
+export API_URL
+API_URL=$(cat "$scratch/address")
+[[ $API_URL =~ ^http://127\.0\.0\.1:[0-9]+$ ]]
+# Keep requests to the private preview off user-configured proxies.
+export NO_PROXY=127.0.0.1 no_proxy=127.0.0.1
+curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
+echo "Swagger UI: $API_URL/docs"
+
+if [[ ${1:-} == preview ]]; then
+    wait "$server"
+    exit
+fi
+
+curl -fsS -D "$scratch/headers" "$API_URL/docs" > "$scratch/docs"
+grep -Fq 'data-url="/openapi.json"' "$scratch/docs"
+if grep -q 'https://' "$scratch/docs" "$scratch/headers"; then
+    echo 'Expected local Swagger UI resources' >&2
+    exit 1
+fi
+for asset in swagger-ui.css swagger-ui-bundle.js; do
+    hash=$(curl -fsS "$API_URL/$asset" | openssl dgst -sha384 -binary | openssl base64 -A)
+    grep -Fq "/$asset\" crossorigin integrity=\"sha384-$hash\"" "$scratch/docs"
+done
+
+source checks/storage.sh
+make sdk
+cmp "$scratch/schema.json" coverage/openapi.json
+node_modules/.bin/openapi-ts --no-log-file -i ./coverage/openapi.json -o "$scratch/client"
+diff -ru sdk/public/generated "$scratch/client"
+if grep -Er 'internal_key|PRIVATE_LABEL|PRIVATE_VALUE|DRAFT_|admin\.|/studio/' \
+    coverage/openapi.json sdk/public/generated; then
+    echo 'Unexpected private content in public contract' >&2
+    exit 1
+fi
+node_modules/.bin/tsc -p sdk/consumer
+consumer() { SCENARIO=$1 node --test sdk/consumer/consumer.test.ts; }
+node --test --experimental-test-coverage --test-coverage-include='sdk/consumer/public/*.ts' \
+    --test-reporter=spec --test-reporter-destination=stdout \
+    --test-reporter=lcov --test-reporter-destination=coverage/reader.info sdk/consumer/consumer.test.ts
+
+sql -1 -f api/testdata/publish.sql
+consumer bilingual
+sql -1 <<'SQL'
+UPDATE content.models SET is_current = false WHERE collection_key = 'articles';
+UPDATE content.models SET is_current = true WHERE model_version = 2;
+UPDATE content.translations SET draft = '{"body":"DRAFT_NEW"}' WHERE translation_id = 'tr_201';
+UPDATE content.releases SET is_live = false WHERE translation_id = 'tr_202';
+SQL
+consumer withdrawn
+sql -c "UPDATE content.fields SET is_public=false WHERE field_key='summary'"
+consumer hidden
+sql -c "UPDATE content.collections SET is_public=false WHERE collection_key='articles'"
+consumer closed
+sql -1 <<'SQL'
+UPDATE content.collections SET is_public = true WHERE collection_key = 'articles';
+UPDATE content.releases SET is_live = false WHERE translation_id = 'tr_201';
+UPDATE content.releases SET is_live = true WHERE publication_version = 8;
+SQL
+consumer switched
+pg_ctl -m fast -w stop
+consumer outage
+start_db
+consumer switched
+kill -TERM "$server"
+wait "$server"
+server=
+go tool covdata textfmt -i="$scratch/cov" -o="$scratch/profile"
+sed 's|^github.com/AshyWIngs/orimset/||' "$scratch/profile" > coverage/go.out
+# diff-cover reads line coverage. Keep the original block profile for Sonar.
+awk -F '[:., ]' '
+NR == 1 { next }
+$1 != file {
+    if (file) print "end_of_record"
+    file = $1
+    print "SF:" file ".go"
+}
+{ for (line = $3; line <= $5; line++) print "DA:" line "," $8 }
+END { print "end_of_record" }
+' coverage/go.out > coverage/go.info
+grep -q '^DA:[0-9][0-9]*,[1-9]' coverage/go.info
+grep -q '^DA:[0-9][0-9]*,[1-9]' coverage/reader.info

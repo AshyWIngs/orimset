@@ -58,3 +58,19 @@ verify: audit analyze
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)
 	.venv/bin/python -B checks/verify.py
+	$(MAKE) content
+	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
+	.venv/bin/diff-cover coverage/reader.info $(DIFF_OPTS)
+
+.PHONY: preview content sdk
+preview:
+	bash checks/content.sh preview
+
+content:
+	bash checks/content.sh verify
+
+sdk:
+	mkdir -p coverage
+	curl --noproxy 127.0.0.1 -fsS "$(API_URL)/openapi.json" -o coverage/openapi.json
+	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/openapi.json -o sdk/public/generated
+	node_modules/.bin/tsc -p sdk/public

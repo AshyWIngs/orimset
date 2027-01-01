@@ -4,8 +4,11 @@
   "devDependencies": {
     "@codacy/analysis-cli": "0.37.0",
     "@eslint/js": "10.0.1",
+    "@hey-api/openapi-ts": "0.99.0",
+    "@types/node": "26.6.12",
     "@typescript-eslint/parser": "8.79.0",
     "@vue/compiler-sfc": "3.5.48",
+    "ajv": "8.21.0",
     "eslint": "10.17.0",
     "eslint-plugin-sonarjs": "4.2.3",
     "eslint-plugin-vue": "10.14.0",
@@ -16,7 +19,17 @@
     "sonar-local-cli": "1.1.1",
     "stylelint": "18.3.0",
     "stylelint-config-standard": "41.1.0",
+    "swagger-ui-dist": "5.34.0",
     "typescript": "6.0.3",
     "vue-eslint-parser": "10.5.1"
+  },
+  "overrides": {
+    "@hey-api/shared": {
+      "cross-spawn": "7.1.2",
+      "semver": "7.8.6"
+    },
+    "@hey-api/json-schema-ref-parser": {
+      "js-yaml": "4.3.3"
+    }
   }
 }
