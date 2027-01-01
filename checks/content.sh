@@ -139,8 +139,15 @@ cleanup() {
     fi
     exit "$status"
 }
+# A signal can arrive after fork but before Bash stores $!. Defer the exit
+# until cleanup knows which child to reap.
+interrupted=0
+resume_interrupts() {
+    trap 'exit 130' INT TERM
+    if (( interrupted )); then exit 130; fi
+}
 trap cleanup EXIT
-trap 'exit 130' INT TERM
+resume_interrupts
 
 # Never inherit a target, credentials or service configuration from the caller.
 for key in ${!PG@}; do unset "$key"; done
@@ -271,8 +278,10 @@ SQL
     migrate
 }
 if [[ $mode != verify ]]; then finish_fixtures; fi
+trap 'interrupted=1' INT TERM
 "$scratch/api" > "$scratch/address" &
 server=$!
+resume_interrupts
 for _ in {1..100}; do
     if [[ -s $scratch/address ]]; then break; fi
     kill -0 "$server"
@@ -287,7 +296,10 @@ curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
 echo "Swagger UI: $API_URL/docs"
 
 if [[ $mode != preview ]]; then
+    # start_edge also waits for readiness. Once it has a PID, allow immediate exit.
+    trap 'if [[ -n $edge_pid ]]; then exit 130; fi; interrupted=1' INT TERM
     start_edge
+    resume_interrupts
     echo "Public: $PUBLIC_URL/docs"
     echo "Studio: $STUDIO_URL/docs"
 fi
@@ -386,12 +398,14 @@ start_portal() {
     [[ $shell_path == /* && -x $shell_path ]]
     # Match Playwright's headless shell settings. Keep the debug endpoint local
     # and let Chromium allocate the port and publish it in the private profile.
+    trap 'interrupted=1' INT TERM
     "${isolated[@]}" "${leader[@]}" "$shell_path" --user-data-dir="$profile" \
         --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 \
         --disable-background-networking --disable-component-update --disable-sync \
         --no-first-run --no-default-browser-check --disable-dev-shm-usage --no-sandbox \
         > "$scratch/browser.log" 2>&1 &
     browser_pid=$!
+    resume_interrupts
     deadline=$((SECONDS + 10))
     while ! read -r port 2>/dev/null < "$profile/DevToolsActivePort"; do
         if ! kill -0 "$browser_pid" 2>/dev/null; then
@@ -406,9 +420,11 @@ start_portal() {
         sleep 0.1
     done
     [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+    trap 'interrupted=1' INT TERM
     "${isolated[@]}" API_URL="$API_URL" PORTAL_CDP_URL="http://127.0.0.1:$port" \
         "${leader[@]}" node checks/portal/recovery.test.mjs "$recovery" &
     portal_pid=$!
+    resume_interrupts
     read -r postmaster < "$PGDATA/postmaster.pid"
     echo "Portal recovery supervisor=$portal_pid browser=$browser_pid" \
         "scratch=$scratch bash=$$ postgres=$postmaster"
