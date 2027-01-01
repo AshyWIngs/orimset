@@ -75,7 +75,7 @@ jobs:
       - run: make verify
         env:
           BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before || 'origin/main' }}
-      - name: Share test coverage with SonarQube
+      - name: Share coverage and SDK types with SonarQube
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
@@ -88,6 +88,10 @@ jobs:
             coverage/go.out
             coverage/reader.info
             coverage/portal/lcov.info
+            sdk/public/generated/**/*.ts
+            sdk/public/dist/**/*.d.ts
+            sdk/studio/generated/**/*.ts
+            sdk/studio/dist/**/*.d.ts
           if-no-files-found: error
           retention-days: 1
       - name: Report available releases
@@ -113,10 +117,26 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: coverage
-          path: coverage
+          path: .
       - run: test -s coverage/checks.xml && test -s coverage/web.info && test -s coverage/go.out && test -s coverage/reader.info
       - run: test -s coverage/portal/lcov.info
-      # JGit cannot read this repository's SHA-256 index. Scan the clean checkout.
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: '26.15.1'
+          cache: npm
+      - name: Prepare TypeScript projects for SonarQube
+        env:
+          NUXT_TELEMETRY_DISABLED: '1'
+        run: |
+          npm ci --ignore-scripts --include=dev --no-fund --no-audit
+          for sdk in sdk/public sdk/studio; do
+            test -s "$sdk/generated/index.ts"
+            test -s "$sdk/dist/index.d.ts"
+            node_modules/.bin/tsc --showConfig -p "$sdk" > /dev/null
+          done
+          node_modules/.bin/nuxt prepare web
+          node_modules/.bin/tsc -b --dry web/tsconfig.json
+      # JGit cannot read this repository's SHA-256 index.
       # The public commit ID below is not an API key (v9.0.0).
       # nosemgrep: generic.secrets.security.detected-sonarqube-docs-api-key.detected-sonarqube-docs-api-key
       - uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079
@@ -130,7 +150,7 @@ jobs:
             -Dsonar.python.version=3.15
             -Dsonar.tests=checks,api,sdk/consumer,sdk/studio/consumer
             -Dsonar.test.inclusions=checks/test_*.py,checks/**/*.test.mjs,api/**/*_test.go,api/testdata/*.sql,sdk/consumer/*.test.ts,sdk/studio/consumer/*.test.ts
-            -Dsonar.exclusions=coverage/**,.git/**
+            -Dsonar.exclusions=coverage/**,.git/**,**/node_modules/**,web/.nuxt/**,sdk/*/generated/**,sdk/*/dist/**
             -Dsonar.python.coverage.reportPaths=coverage/checks.xml
             -Dsonar.javascript.lcov.reportPaths=coverage/web.info,coverage/reader.info,coverage/portal/lcov.info
             -Dsonar.go.coverage.reportPaths=coverage/go.out

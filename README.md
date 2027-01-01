@@ -63,7 +63,7 @@ uses local trust inside its private directory. Goose runs forward-only as
 ## Local Studio access
 
 Run `make studio-preview` after setup, with OpenSSL 3 or 4 on PATH. The harness
-builds the pinned Caddy modules and creates a one-day TLS certificate. It prints
+builds the pinned Caddy modules and creates a two-day TLS certificate. It prints
 two HTTPS origins with a shared ephemeral port, a certificate path and a private
 fixture directory. Stop it with Ctrl+C to discard the database and credentials.
 No system trust or DNS changes are required for the commands below.
@@ -145,7 +145,8 @@ Generate the public SDK before building the reader. From the checkout root:
 ```sh
 make sdk API_URL="$API_URL"
 make portal
-NUXT_API_URL="$API_URL" NITRO_HOST=127.0.0.1 NITRO_PORT=3303 node web/.output/server/index.mjs
+NODE_ENV=production NUXT_API_URL="$API_URL" NITRO_HOST=127.0.0.1 NITRO_PORT=3303 \
+  node web/.output/server/index.mjs
 ```
 
 Open [Wiosna](http://127.0.0.1:3303/pl/articles/wiosna) or
@@ -184,7 +185,9 @@ and [Codacy](https://app.codacy.com/gh/AshyWIngs/orimset/dashboard) results for 
 Configure `SONAR_PROJECT_KEY` as a repository variable and rotate the repository secret
 `SONAR_TOKEN` before expiry. Only the pinned scanner step receives it. Fork PRs skip that job.
 The scanner imports Go profiles, Python XML and JavaScript/TypeScript LCOV reports from the verification job
-for the same commit. GitHub retains this coverage artifact for one day.
+for the same commit. The job also restores the generated SDK sources and declarations
+and prepares Nuxt's TypeScript projects for type resolution. Generated files stay
+outside the analysis scope. GitHub retains the artifact for one day.
 Codacy analyzes the public repository through its GitHub integration.
 
 ## Dependencies and releases

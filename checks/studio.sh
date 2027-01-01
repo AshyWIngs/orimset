@@ -27,7 +27,7 @@ prepare_studio() {
     export STUDIO_SOCKET="$scratch/studio.sock" STUDIO_AUTHORITY="studio.localhost:$EDGE_PORT"
     export STUDIO_URL="https://$STUDIO_AUTHORITY" PUBLIC_URL="https://public.localhost:$EDGE_PORT"
     export EDGE_CERT="$scratch/edge.pem" EDGE_KEY="$scratch/edge.key"
-    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 1 \
+    openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -days 2 \
         -subj /CN=studio.localhost -addext subjectAltName=DNS:studio.localhost,DNS:public.localhost \
         -keyout "$EDGE_KEY" -out "$EDGE_CERT"
 }

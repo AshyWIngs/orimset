@@ -51,10 +51,11 @@ verify: audit analyze
 	node_modules/.bin/jscpd --config .jscpd.json .
 	mkdir -p coverage
 	node --test --experimental-test-coverage --test-coverage-include='checks/*.mjs' \
+		--test-coverage-include='web/nuxt.config.ts' \
 		--test-coverage-exclude='checks/*.test.mjs' --test-coverage-include-all \
 		--test-reporter=spec --test-reporter-destination=stdout \
 		--test-reporter=lcov --test-reporter-destination=coverage/web.info checks/*.test.mjs
-	.venv/bin/coverage run --source=checks --omit='*/test_*.py' -m unittest discover -s checks
+	.venv/bin/coverage run --source=checks --omit='*/test_*.py' -m unittest discover -v -s checks
 	.venv/bin/coverage xml -o coverage/checks.xml
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)

@@ -1,4 +1,4 @@
-import { createRegistry } from './registry'
+import { createRegistry } from './registry.ts'
 
 // The renderer contract is independent of the content model revision.
 export const articleRenderer = {

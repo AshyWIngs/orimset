@@ -79,6 +79,7 @@ async function portal(t, origin, cwd) {
     cwd,
     stdio: ['ignore', 'pipe', 'inherit'],
     env: {
+      NODE_ENV: 'production',
       NUXT_API_URL: origin,
       NITRO_HOST: '127.0.0.1',
       NITRO_PORT: '0',
