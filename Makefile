@@ -58,6 +58,7 @@ verify: audit analyze
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)
 	.venv/bin/python -B checks/verify.py
+	bash checks/test_postgres.sh
 	$(MAKE) content
 	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/reader.info $(DIFF_OPTS)
@@ -74,3 +75,15 @@ sdk:
 	curl --noproxy 127.0.0.1 -fsS "$(API_URL)/openapi.json" -o coverage/openapi.json
 	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/openapi.json -o sdk/public/generated
 	node_modules/.bin/tsc -p sdk/public
+
+.PHONY: studio-preview studio-sdk
+studio-preview:
+	bash checks/content.sh studio
+
+studio-sdk:
+	mkdir -p coverage
+	curl --noproxy studio.localhost --cacert "$(EDGE_CERT)" \
+		--resolve "studio.localhost:$(EDGE_PORT):127.0.0.1" \
+		-fsS "$(STUDIO_URL)/openapi.json" -o coverage/studio-openapi.json
+	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/studio-openapi.json -o sdk/studio/generated
+	node_modules/.bin/tsc -p sdk/studio

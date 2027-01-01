@@ -45,3 +45,33 @@ reject 23514 "UPDATE content.release_fields SET field_value='42' WHERE field_key
 reject 23514 "INSERT INTO content.models VALUES ('news',9007199254740992,false)"
 reject 23514 "UPDATE content.releases SET slug='..' WHERE translation_id='tr_201'"
 reject 23514 "INSERT INTO content.collections VALUES ('.',true)"
+
+[[ $(sql -c "SELECT count(*) FROM pg_class
+    WHERE relnamespace = 'studio'::regnamespace AND relkind = 'r'
+      AND relowner = 'content_owner'::regrole
+      AND obj_description(oid, 'pg_class') IS NOT NULL") == 3 ]]
+[[ $(sql -c "SELECT count(*) FROM pg_constraint
+    WHERE connamespace = 'studio'::regnamespace AND contype = 'f' AND convalidated") == 3 ]]
+[[ $(sql -c "SELECT count(*) FROM pg_indexes WHERE schemaname = 'studio'
+    AND indexname IN ('assigned_collection_key','session_account','session_expiry')") == 3 ]]
+[[ $(sql -c "SELECT count(*) FROM pg_attribute WHERE
+    attrelid = 'studio.accounts'::regclass AND attname IN ('password_digest','password_salt')
+    AND col_description(attrelid, attnum) IS NOT NULL") == 2 ]]
+reject 23514 "UPDATE studio.assignments SET role_key='admin' WHERE login_name='editor'"
+reject 23503 "UPDATE studio.assignments SET collection_key='absent' WHERE login_name='editor'"
+reject 23514 "INSERT INTO studio.sessions VALUES ('x','editor',now())"
+reject 23514 "UPDATE studio.accounts SET password_digest='x' WHERE login_name='editor'"
+export PGUSER=content_reader
+reject 42501 'SELECT * FROM studio.accounts'
+reject 42501 'SELECT * FROM studio.sessions'
+reject 42501 'SELECT * FROM studio.assignments'
+export PGUSER=studio_api
+reject 42501 'SELECT * FROM content.publications'
+reject 42501 'SELECT * FROM content.translations'
+reject 42501 'DELETE FROM studio.accounts'
+reject 42501 'UPDATE studio.assignments SET role_key=role_key'
+reject 42501 'UPDATE studio.sessions SET expires_at=expires_at'
+reject 42501 'CREATE TABLE studio.writable (id integer)'
+reject 42501 'CREATE TEMP TABLE writable (id integer)'
+reject 42501 'CREATE SCHEMA writable'
+export PGUSER=fixture

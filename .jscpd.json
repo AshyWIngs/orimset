@@ -8,6 +8,7 @@
     "**/node_modules/**", "**/.venv/**", "**/.nuxt/**", "**/.output/**",
     "**/reports/**", "**/coverage/**", "**/test-results/**", "**/.git/**",
     "**/sdk/public/generated/**", "**/sdk/public/dist/**",
+    "**/sdk/studio/generated/**", "**/sdk/studio/dist/**",
     "**/package-lock.json", "**/go.sum", "**/*.gen.go", "**/*_generated.go"
   ]
 }
