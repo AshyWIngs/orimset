@@ -19,8 +19,9 @@ import { articleRenderer, resolveRenderer } from '~/manifest'
 defineOptions({ name: 'ArticlePage' })
 definePageMeta({ key: (route) => route.path })
 const route = useRoute()
-const address = articleAddress(route.params.locale, route.params.slug)
-const labels = messages(address?.locale ?? '')
+const { locale, slug } = route.params
+const address = articleAddress(locale, slug)
+const labels = messages(typeof locale === 'string' ? locale : '')
 const renderer = { reader: ArticleReader, fallback: ArticleText }[
   resolveRenderer(articleRenderer)
 ]
