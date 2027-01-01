@@ -23,6 +23,7 @@ SELECT to_regnamespace('content') IS NOT NULL,
         SELECT FROM pg_default_acl WHERE defaclrole = current_user::regrole
     )
     AND NOT has_schema_privilege('content_reader', 'public', 'CREATE')
+    AND has_database_privilege('content_reader', current_database(), 'CONNECT')
     AND NOT has_database_privilege('content_reader', current_database(), 'CREATE,TEMP')
     AND NOT EXISTS (
         SELECT FROM pg_roles WHERE rolname = 'content_reader'
@@ -43,9 +44,17 @@ SELECT to_regnamespace('content') IS NOT NULL,
         SELECT FROM pg_class
         WHERE relnamespace IN (to_regnamespace('content'), 'public'::regnamespace)
             AND (relowner <> current_user::regrole
-                OR (relnamespace = 'public'::regnamespace
-                    AND relname NOT IN ('goose_db_version', 'goose_db_version_id_seq',
-                                        'goose_db_version_pkey'))
+                OR (relnamespace = 'public'::regnamespace AND (
+                    to_regnamespace('content') IS NULL
+                    OR relname NOT IN ('goose_db_version', 'goose_db_version_id_seq',
+                        'goose_db_version_pkey', 'content_baseline', 'content_catalog')))
+                OR (relkind = 'S' AND
+                    has_sequence_privilege('content_reader', oid, 'SELECT,USAGE,UPDATE'))
+                OR EXISTS (
+                    SELECT FROM aclexplode(relacl) AS acl
+                    WHERE acl.grantee IN (0, 'content_reader'::regrole)
+                        AND (acl.privilege_type <> 'SELECT' OR acl.is_grantable)
+                )
                 OR (relkind IN ('r','v') AND (
                     has_table_privilege('content_reader', oid,
                         'INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
@@ -61,10 +70,12 @@ const installedSchema = `
 SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version
         WHERE is_applied) = ARRAY[0,1]::bigint[]
     AND (SELECT count(*) FROM public.goose_db_version) = 2
-    AND (SELECT array_agg(relname::text ORDER BY relname::text COLLATE "C")
-         FROM pg_class WHERE relnamespace = 'content'::regnamespace AND relkind <> 'i')
-        = ARRAY['collections','fields','model_fields','models','publications','records',
-                'release_fields','releases','translations']`
+    AND (SELECT count(*) FROM public.content_baseline) > 0
+    AND NOT EXISTS (
+        (TABLE public.content_catalog EXCEPT TABLE public.content_baseline)
+        UNION ALL
+        (TABLE public.content_baseline EXCEPT TABLE public.content_catalog)
+    )`
 
 func check(ctx context.Context, db *sql.DB) error {
 	var installed, compatible bool

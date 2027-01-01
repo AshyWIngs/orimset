@@ -43,3 +43,5 @@ reject 23503 "UPDATE content.release_fields SET model_version=2
 reject 23514 "UPDATE content.release_fields SET field_value='null' WHERE field_key='body'"
 reject 23514 "UPDATE content.release_fields SET field_value='42' WHERE field_key='title'"
 reject 23514 "INSERT INTO content.models VALUES ('news',9007199254740992,false)"
+reject 23514 "UPDATE content.releases SET slug='..' WHERE translation_id='tr_201'"
+reject 23514 "INSERT INTO content.collections VALUES ('.',true)"

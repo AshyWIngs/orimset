@@ -21,14 +21,15 @@ import (
 const (
 	jsonType  = "application/json"
 	localeKey = "locale"
-	route     = "/api/v1/content/{collection}/{slug}"
+	prefix    = "/api/v1/content/"
+	route     = prefix + "{collection}/{slug}"
 )
 
 var language = regexp.MustCompile("^[a-z]{2,3}$")
 
 type request struct {
-	Collection string `path:"collection" minLength:"1" example:"articles"`
-	Slug       string `path:"slug" minLength:"1" example:"wiosna"`
+	Collection string `path:"collection" pattern:"^([.]*[^./][^/]*|[.]{3,})$" example:"articles"`
+	Slug       string `path:"slug" pattern:"^([.]*[^./][^/]*|[.]{3,})$" example:"wiosna"`
 	Locale     string `query:"locale" required:"true" pattern:"^[a-z]{2,3}$" example:"pl"`
 }
 
@@ -85,7 +86,7 @@ func errorResponses() map[string]*huma.Response {
 	return responses
 }
 
-func Register(mux *http.ServeMux, db *pgxpool.Pool) {
+func Handler(db *pgxpool.Pool) http.Handler {
 	cfg := huma.DefaultConfig("Orimset Content API", "1.0.0")
 	cfg.CreateHooks = nil
 	cfg.SchemasPath = ""
@@ -111,15 +112,24 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool) {
 		}
 		return &response{Body: p}, nil
 	})
-	mux.Handle("GET /openapi.json", router)
-	registerDocs(mux, router, cfg.DocsPath)
-	mux.HandleFunc("GET "+route, func(w http.ResponseWriter, r *http.Request) {
+	registerDocs(router)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cfg.DocsPath {
+			router.ServeHTTP(localDocs{w}, r)
+			return
+		}
+		if !strings.HasPrefix(r.URL.Path, prefix) || r.Method != http.MethodGet {
+			router.ServeHTTP(w, r)
+			return
+		}
+		path, canonical := strings.CutPrefix(r.URL.EscapedPath(), prefix)
+		collection, slug, _ := strings.Cut(path, "/")
 		w.Header().Set("Cache-Control", "no-store")
 		// Preserve multiplicity and parse errors before Huma binds scalar parameters.
 		query, err := url.ParseQuery(r.URL.RawQuery)
-		if err != nil || len(query) != 1 || len(query[localeKey]) != 1 ||
+		if !canonical || err != nil || len(query) != 1 || len(query[localeKey]) != 1 ||
 			!language.MatchString(query.Get(localeKey)) ||
-			!segment(r.PathValue("collection")) || !segment(r.PathValue("slug")) {
+			!segment(collection) || !segment(slug) {
 			w.Header().Set("Content-Type", jsonType)
 			w.WriteHeader(invalid.status)
 			_ = json.NewEncoder(w).Encode(invalid)
@@ -130,6 +140,8 @@ func Register(mux *http.ServeMux, db *pgxpool.Pool) {
 	})
 }
 
-func segment(s string) bool {
-	return utf8.ValidString(s) && !strings.ContainsAny(s, "/\x00")
+func segment(encoded string) bool {
+	s, err := url.PathUnescape(encoded)
+	return err == nil && s != "" && s != "." && s != ".." &&
+		utf8.ValidString(s) && !strings.ContainsAny(s, "/\x00")
 }

@@ -4,3 +4,8 @@ engines:
     # npm generates this dependency graph. Source length limits do not apply.
     exclude_paths:
       - "package-lock.json"
+  tsqllint:
+    # This fixture runs on PostgreSQL. SQL Server's SET QUOTED_IDENTIFIER
+    # is invalid here. The PostgreSQL SQLFluff gate includes this file.
+    exclude_paths:
+      - "api/testdata/publish.sql"

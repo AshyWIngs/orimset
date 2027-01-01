@@ -2,7 +2,9 @@
 CREATE SCHEMA content;
 
 CREATE TABLE content.collections (
-    collection_key text PRIMARY KEY CHECK (collection_key ~ '^[^/]+$'),
+    collection_key text PRIMARY KEY CHECK (
+        collection_key ~ '^[^/]+$' AND collection_key NOT IN ('.', '..')
+    ),
     is_public boolean NOT NULL DEFAULT false
 );
 
@@ -83,7 +85,7 @@ CREATE TABLE content.releases (
     publication_version bigint,
     language_code text NOT NULL,
     model_version bigint NOT NULL,
-    slug text NOT NULL CHECK (slug ~ '^[^/]+$'),
+    slug text NOT NULL CHECK (slug ~ '^[^/]+$' AND slug NOT IN ('.', '..')),
     is_live boolean NOT NULL DEFAULT false,
     PRIMARY KEY (translation_id, publication_version),
     CHECK (publication_version BETWEEN 1 AND 9007199254740991),
@@ -199,3 +201,61 @@ COMMENT ON VIEW content.publications IS
 
 GRANT USAGE ON SCHEMA content TO content_reader;
 GRANT SELECT ON content.publications TO content_reader;
+
+-- Capture the installed definitions transactionally. Compare against the same
+-- server's catalog on subsequent runs, without depending on generated OIDs.
+CREATE VIEW public.content_catalog AS
+SELECT
+    c.relname AS object_name,
+    c.relkind AS object_kind,
+    c.reloptions AS relation_options,
+    i.indisvalid AS index_valid,
+    obj_description(c.oid, 'pg_class') AS description,
+    pg_get_indexdef(i.indexrelid) AS index_definition,
+    CASE WHEN c.relkind = 'v' THEN pg_get_viewdef(c.oid) END AS view_definition,
+    (
+        SELECT
+            jsonb_agg(
+                jsonb_build_array(
+                    a.attname, format_type(a.atttypid, a.atttypmod),
+                    a.attnotnull, a.attidentity, a.attgenerated,
+                    pg_get_expr(d.adbin, d.adrelid),
+                    col_description(c.oid, a.attnum)
+                ) ORDER BY a.attnum
+            )
+        FROM pg_attribute AS a
+        LEFT JOIN pg_attrdef AS d
+            ON a.attrelid = d.adrelid AND a.attnum = d.adnum
+        WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+    ) AS column_definitions,
+    (
+        SELECT
+            jsonb_agg(
+                jsonb_build_array(
+                    k.conname, pg_get_constraintdef(k.oid), k.convalidated
+                ) ORDER BY k.conname
+            )
+        FROM pg_constraint AS k
+        WHERE k.conrelid = c.oid
+    ) AS constraint_definitions
+FROM pg_class AS c
+LEFT JOIN pg_index AS i ON c.oid = i.indexrelid
+WHERE c.relnamespace = 'content'::regnamespace;
+
+CREATE TABLE public.content_baseline AS
+SELECT
+    object_name,
+    object_kind,
+    relation_options,
+    index_valid,
+    description,
+    index_definition,
+    view_definition,
+    column_definitions,
+    constraint_definitions
+FROM public.content_catalog;
+
+COMMENT ON VIEW public.content_catalog IS
+'Current definition of each relation in the content schema.';
+COMMENT ON TABLE public.content_baseline IS
+'Definition of each content relation at migration time, for drift checks.';

@@ -51,6 +51,7 @@ migrate
 snapshot > "$scratch/after"
 diff -u "$scratch/before" "$scratch/after"
 sql -d incompatible -c 'CREATE SCHEMA content'
+sql -c 'GRANT CONNECT ON DATABASE incompatible TO content_reader'
 reject_migration() {
     if migrate 2>"$scratch/migration"; then
         echo 'Accepted incompatible schema' >&2
@@ -59,12 +60,27 @@ reject_migration() {
     grep -q 'incompatible database or role privileges' "$scratch/migration"
 }
 PGDATABASE=incompatible reject_migration
-sql -c 'GRANT UPDATE ON content.fields TO content_reader'
-reject_migration
-sql -c 'REVOKE UPDATE ON content.fields FROM content_reader'
-sql -c 'UPDATE public.goose_db_version SET version_id=99 WHERE version_id=1'
-reject_migration
-sql -c 'UPDATE public.goose_db_version SET version_id=1 WHERE version_id=99'
+drift() {
+    sql -c "$1"
+    reject_migration
+    sql -c "$2"
+}
+drift 'GRANT UPDATE ON content.fields TO content_reader' \
+    'REVOKE UPDATE ON content.fields FROM content_reader'
+drift 'REVOKE CONNECT ON DATABASE publications FROM content_reader' \
+    'GRANT CONNECT ON DATABASE publications TO content_reader'
+drift 'GRANT USAGE ON SEQUENCE public.goose_db_version_id_seq TO content_reader' \
+    'REVOKE USAGE ON SEQUENCE public.goose_db_version_id_seq FROM content_reader'
+if (( $(sql -c 'SHOW server_version_num') >= 170000 )); then
+    drift 'GRANT MAINTAIN ON content.translations TO content_reader' \
+        'REVOKE MAINTAIN ON content.translations FROM content_reader'
+fi
+drift 'UPDATE public.goose_db_version SET version_id=99 WHERE version_id=1' \
+    'UPDATE public.goose_db_version SET version_id=1 WHERE version_id=99'
+drift 'ALTER TABLE content.model_fields ADD COLUMN unexpected text' \
+    'ALTER TABLE content.model_fields DROP COLUMN unexpected'
+index_sql=$(sql -c "SELECT pg_get_indexdef('content.one_live_address'::regclass)")
+drift 'DROP INDEX content.one_live_address' "SET ROLE content_owner; $index_sql"
 migrate
 sql <<'SQL'
 GRANT USAGE ON SCHEMA content TO fixture;
@@ -74,7 +90,7 @@ export PGUSER=fixture
 sql -1 -f api/testdata/seed.sql
 "$scratch/api" > "$scratch/url" &
 server=$!
-for attempt in {1..100}; do
+for _ in {1..100}; do
     if [[ -s $scratch/url ]]; then break; fi
     kill -0 "$server"
     sleep 0.1

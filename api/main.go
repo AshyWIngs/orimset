@@ -38,15 +38,14 @@ func serve(ctx context.Context) error {
 	}
 	defer db.Close()
 
-	mux := http.NewServeMux()
-	content.Register(mux, db)
+	handler := content.Handler(db)
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
 	server := &http.Server{
-		Handler: mux, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second,
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 10 * time.Second,
 		IdleTimeout: 30 * time.Second,
 	}
 	go func() {

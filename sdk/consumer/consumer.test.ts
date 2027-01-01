@@ -7,19 +7,20 @@ import { textFields } from './public/reader.ts'
 
 const baseUrl = process.env.API_URL
 const spec = JSON.parse(readFileSync('coverage/openapi.json', 'utf8'))
-const route = '/api/v1/content/{collection}/{slug}'
-const responses = spec.paths[route].get.responses
+const operation = spec.paths['/api/v1/content/{collection}/{slug}'].get
+const responses = operation.responses
 const json = 'application/json'
 const validator = new Ajv2020({ strict: false, formats: { int64: true } })
 const checks = new Map(
-  Object.keys(responses).map((status) => {
-    const content = responses[status].content
+  Object.entries<{ content: Record<string, { schema: object }> }>(
+    responses,
+  ).map(([status, { content }]) => {
     assert.deepEqual(Object.keys(content), [json])
     return [
       Number(status),
       validator.compile({
         components: spec.components,
-        ...content[json].schema,
+        ...content['application/json'].schema,
       }),
     ] as const
   }),
@@ -116,6 +117,10 @@ async function initial() {
   await request(404, 'eng')
   await request(404, 'pl', { ...address, slug: 'unknown' })
   await request(400, 'PL')
+  await request(400, 'pl', { ...address, slug: '/' })
+  await request(400, 'pl', { ...address, collection: '/' })
+  await request(400, 'pl', { ...address, slug: '..' })
+  await request(404, 'pl', { ...address, slug: 'a.b' })
 }
 
 async function malformed() {
@@ -124,7 +129,9 @@ async function malformed() {
     { key: 'title', type: 'text', label: 'Tytuł' },
   ]) {
     const sample = { ...spring, fields: [field] }
-    assert.throws(() => validate(200, sample))
+    assert.throws(() => {
+      validate(200, sample)
+    })
     // Feed an untyped wire sample to exercise the runtime boundary.
     assert.throws(
       () => textFields(JSON.parse(JSON.stringify(sample))),
@@ -135,8 +142,12 @@ async function malformed() {
     () => textFields({ ...spring, fields: [title, title] }),
     TypeError,
   )
-  assert.throws(() => validate(200, { ...spring, modelVersion: 2 ** 53 }))
-  assert.throws(() => validate(404, { code: 'storage_unavailable' }))
+  assert.throws(() => {
+    validate(200, { ...spring, modelVersion: 2 ** 53 })
+  })
+  assert.throws(() => {
+    validate(404, { code: 'storage_unavailable' })
+  })
   const queries = [
     '',
     'locale=',
@@ -194,8 +205,9 @@ const scenarios = {
   },
 }
 const scenario = process.env.SCENARIO ?? 'initial'
-test(scenario, async () => {
+await test(scenario, async () => {
   assert.deepEqual(Object.keys(responses).sort(), ['200', '400', '404', '503'])
-  assert.ok(Object.hasOwn(scenarios, scenario))
-  await scenarios[scenario as keyof typeof scenarios]()
+  const run = new Map(Object.entries(scenarios)).get(scenario)
+  assert.ok(run)
+  await run()
 })

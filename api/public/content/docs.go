@@ -10,10 +10,7 @@ import (
 // renderer. Serve those exact assets from the installation, including offline.
 const distribution = "https://unpkg.com/swagger-ui-dist@5.34.0/"
 
-func registerDocs(mux *http.ServeMux, router http.Handler, path string) {
-	mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
-		router.ServeHTTP(localDocs{w}, r)
-	})
+func registerDocs(mux *http.ServeMux) {
 	for _, name := range []string{"swagger-ui.css", "swagger-ui-bundle.js"} {
 		mux.HandleFunc("GET /"+name, func(w http.ResponseWriter, r *http.Request) {
 			http.ServeFile(w, r, "node_modules/swagger-ui-dist/"+name)
