@@ -4,32 +4,36 @@ import { once } from 'node:events'
 import { cp, mkdir, mkdtempDisposable } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
-import { env, execPath } from 'node:process'
+import { env } from 'node:process'
 import { test } from 'node:test'
 import { chromium } from 'playwright'
 import { createRegistry } from '../../web/portal/registry.ts'
+import {
+  body,
+  english,
+  missing,
+  spring,
+  summer,
+  assertSpring,
+  html,
+  hydrated,
+  launchPortal,
+  missingHtml,
+  navigate,
+  watchHydration,
+} from './recovery.test.mjs'
 
-const spring = '/pl/articles/wiosna'
-const summer = '/pl/articles/lato'
-const english = '/en/articles/wiosna'
+function portal(t, origin, cwd) {
+  const server = launchPortal(origin, cwd)
+  t.after(server.close)
+  return server.ready
+}
+
 const polish = '/pl/articles/a%2Fb'
 const russian = '/ru/articles/a%00b'
 const invalidUtf8 = 'a%FFb'
 const malformedSlash = 'a%2Fb%FF'
 const malformedNull = 'a%00b%'
-const missing = {
-  pl: { lang: 'pl', message: 'Ten artykuł nie jest dostępny po polsku.' },
-  ru: { lang: 'ru', message: 'Статья недоступна на русском языке.' },
-  kk: { lang: 'kk', message: 'Бұл мақала қазақ тілінде қолжетімсіз.' },
-  en: { lang: 'en', message: 'This article is unavailable in English.' },
-  unknown: {
-    lang: 'en',
-    message: 'This article is unavailable in the requested language.',
-  },
-}
-const body = 'W parku kwitną jabłonie.'
-const privateData =
-  /PRIVATE_|DRAFT_|internal_key|admin\.|\/studio\/|127\.0\.0\.1|probe-credential/
 
 test('renderer selection requires one exact match and a fallback', () => {
   const key = { type: 'article', contractVersion: 1, implementationId: 'a' }
@@ -74,52 +78,6 @@ async function relay(t) {
   return { state, origin: 'http://127.0.0.1:' + server.address().port }
 }
 
-async function portal(t, origin, cwd) {
-  const child = spawn(execPath, ['web/.output/server/index.mjs'], {
-    cwd,
-    stdio: ['ignore', 'pipe', 'inherit'],
-    env: {
-      NODE_ENV: 'production',
-      NUXT_API_URL: origin,
-      NITRO_HOST: '127.0.0.1',
-      NITRO_PORT: '0',
-      NODE_V8_COVERAGE: cwd ? undefined : env.NODE_V8_COVERAGE,
-    },
-  })
-  const exit = once(child, 'exit')
-  t.after(async () => {
-    child.kill()
-    await exit
-  })
-  const [line] = await Promise.race([once(child.stdout, 'data'), exit])
-  const match = String(line).match(/Listening on (http:\/\/127\.0\.0\.1:\d+)/)
-  assert.ok(match, 'Nuxt must start on its own loopback port')
-  return match[1]
-}
-
-async function html(base, path, status) {
-  const response = await globalThis.fetch(base + path, {
-    headers: {
-      cookie: 'session=probe-credential',
-      authorization: 'Bearer probe-credential',
-      'x-forwarded-host': 'example.invalid',
-    },
-    redirect: 'error',
-  })
-  assert.equal(response.status, status, path)
-  assert.equal(response.headers.get('cache-control'), 'no-store')
-  const text = await response.text()
-  assert.doesNotMatch(text, privateData)
-  return text
-}
-
-function assertSpring(page) {
-  assert.match(page, /data-publication-version="7"/)
-  assert.match(page, /<h1[^>]*>Wiosna<\/h1>/)
-  assert.match(page, /<p>W parku kwitną jabłonie\.<\/p>/)
-  assert.doesNotMatch(page, /Opis|article-lead"|Zielony sad/)
-}
-
 async function directReads(base) {
   assertSpring(await html(base, spring, 200))
   const second = await html(base, summer, 200)
@@ -132,19 +90,6 @@ async function directReads(base) {
     missingHtml(base, '/eng/articles/wiosna', missing.unknown),
   ])
   await html(base, '/api/article?slug=wiosna&locale=en&locale=pl', 404)
-}
-
-async function missingHtml(base, path, { lang, message }) {
-  const text = await html(base, path, 404)
-  assert.doesNotMatch(text, /Wiosna|jabłonie|<article|<main[^>]*>.*<a /)
-  assert.equal(text.match(/<html[^>]* lang="([^"]+)"/)?.[1], lang, path)
-  assert.equal(text.match(/<title>(.*?)<\/title>/)?.[1], message, path)
-  const headings = [...text.matchAll(/<h1[^>]*>(.*?)<\/h1>/g)]
-  assert.deepEqual(
-    headings.map((match) => match[1]),
-    [message],
-    path,
-  )
 }
 
 async function invalidAddresses(base, state) {
@@ -161,24 +106,6 @@ async function invalidAddresses(base, state) {
     ]),
   ])
   assert.deepEqual(state.requests.slice(first), [])
-}
-
-async function navigate(page, path, lang) {
-  await page.evaluate((target) => {
-    const app = globalThis.document.querySelector('#__nuxt').__vue_app__
-    return app.config.globalProperties.$router.push(target)
-  }, path)
-  await page.waitForSelector('h1:focus')
-  assert.equal(await page.locator('html').getAttribute('lang'), lang)
-  assert.equal(await page.title(), await page.locator('h1').innerText())
-}
-
-async function hydrated(page) {
-  await page.waitForFunction(
-    () =>
-      globalThis.document.querySelector('#__nuxt').__vue_app__?.$nuxt
-        ?.isHydrating === false,
-  )
 }
 
 async function missingInBrowser(page, { lang, message }) {
@@ -203,11 +130,7 @@ async function readInBrowser(t, base, state) {
   const original = await plain.locator('article').innerText()
   assert.ok(original.includes(body))
   const page = await browser.newPage(options)
-  const errors = []
-  page.on('pageerror', (error) => errors.push(error.message))
-  page.on('console', (message) => {
-    if (/hydrat|mismatch/i.test(message.text())) errors.push(message.text())
-  })
+  const errors = watchHydration(page)
   await page.goto(spring)
   await hydrated(page)
   const article = page.locator('article')
@@ -252,35 +175,27 @@ async function readInBrowser(t, base, state) {
 test('article SSR and hydration', { timeout: 60000 }, async (t) => {
   const { origin, state } = await relay(t)
   const base = await portal(t, origin)
-  if (env.SCENARIO === 'switched') {
-    const updated = await html(base, spring, 200)
-    assert.match(updated, /data-publication-version="8"/)
-    assert.match(updated, />Maj<\/h1>/)
-    assert.match(updated, />Zielony sad\.<\/p>/)
-    assert.doesNotMatch(updated, /Wiosna|jabłonie/)
-  } else {
-    await directReads(base)
-    await invalidAddresses(base, state)
-    await html(base, '/%70l/Articles/wiosna%3Fb', 404)
-    const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb', 'a%25FFb']
-    const first = state.requests.length
-    await Promise.all(
-      encoded.map((slug) =>
-        missingHtml(base, '/pl/articles/' + slug, missing.pl),
-      ),
-    )
-    assert.deepEqual(
-      state.requests
-        .slice(first)
-        .map(({ url }) => url)
-        .sort(),
-      encoded
-        .map((slug) => '/api/v1/content/articles/' + slug + '?locale=pl')
-        .sort(),
-    )
-    await readInBrowser(t, base, state)
-    await checkFallback(t, origin, state, base)
-  }
+  await directReads(base)
+  await invalidAddresses(base, state)
+  await html(base, '/%70l/Articles/wiosna%3Fb', 404)
+  const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb', 'a%25FFb']
+  const first = state.requests.length
+  await Promise.all(
+    encoded.map((slug) =>
+      missingHtml(base, '/pl/articles/' + slug, missing.pl),
+    ),
+  )
+  assert.deepEqual(
+    state.requests
+      .slice(first)
+      .map(({ url }) => url)
+      .sort(),
+    encoded
+      .map((slug) => '/api/v1/content/articles/' + slug + '?locale=pl')
+      .sort(),
+  )
+  await readInBrowser(t, base, state)
+  await checkFallback(t, origin, state, base)
   assert.ok(state.requests.length)
   for (const { headers } of state.requests) {
     assert.equal(headers.cookie, undefined)

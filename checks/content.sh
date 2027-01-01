@@ -41,9 +41,25 @@ echo "PostgreSQL tools: $pg_release in $pg_bin"
 scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
 server=
 edge_pid=
+portal_pid=
+recovery="$scratch/recovery"
 mode=${1:-verify}
 source checks/studio.sh
+stop_portal() {
+    local deadline=$((SECONDS + 20))
+    kill -TERM "$portal_pid" 2>/dev/null || true
+    while kill -0 "$portal_pid" 2>/dev/null && (( SECONDS < deadline )); do
+        sleep 0.1
+    done
+    # The supervisor may itself have crashed, leaving Nuxt in its private group.
+    kill -KILL -- "-$portal_pid" 2>/dev/null || true
+    wait "$portal_pid" 2>/dev/null || true
+}
+
 cleanup() {
+    local status=$?
+    trap '' INT TERM
+    if [[ -n $portal_pid ]]; then stop_portal; fi
     if [[ -n $edge_pid ]]; then
         kill "$edge_pid" 2>/dev/null || true
         wait "$edge_pid" || true
@@ -53,7 +69,10 @@ cleanup() {
         wait "$server" || true
     fi
     if [[ -f $scratch/data/postmaster.pid ]]; then
-        "$pg_bin/pg_ctl" -D "$scratch/data" -m fast -w stop || exit 1
+        "$pg_bin/pg_ctl" -D "$scratch/data" -m fast -w stop || {
+            if (( status == 0 )); then status=1; fi
+            exit "$status"
+        }
     fi
     rm -rf -- "$scratch"
 }
@@ -251,7 +270,56 @@ node --test --experimental-test-coverage --test-coverage-include='sdk/consumer/p
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=lcov --test-reporter-destination=coverage/reader.info sdk/consumer/consumer.test.ts
 
-if [[ ${PORTAL_TEST:-} == 1 ]]; then make portal-test; fi
+portal_checkpoint() {
+    [[ -n $portal_pid ]] || return 0
+    local phase=$1 deadline=$((SECONDS + 90))
+    if [[ $phase != initial ]]; then
+        [[ ! -e $recovery/$phase.ok ]] || {
+            echo "Premature portal acknowledgement: $phase" >&2
+            return 1
+        }
+        touch "$recovery/$phase"
+    fi
+    while [[ ! -f $recovery/$phase.ok ]]; do
+        if ! kill -0 "$portal_pid" 2>/dev/null; then
+            echo "Portal test exited before confirming $phase" >&2
+            wait "$portal_pid"
+            return 1
+        fi
+        if (( SECONDS >= deadline )); then
+            echo "Timed out waiting for portal phase $phase" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+
+finish_portal() {
+    [[ -n $portal_pid ]] || return 0
+    portal_checkpoint recovered
+    local deadline=$((SECONDS + 20))
+    while kill -0 "$portal_pid" 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo 'Portal test did not shut down' >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+    wait "$portal_pid"
+    portal_pid=
+}
+
+if [[ ${PORTAL_TEST:-} == 1 ]]; then
+    make portal-test
+    mkdir "$recovery"
+    # Give the test its own process group and only the public API and browser settings.
+    env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" API_URL="$API_URL" \
+        PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" \
+        python3 -c 'import os, sys; os.setsid(); os.execvp("node", sys.argv[1:])' \
+        node checks/portal/recovery.test.mjs "$recovery" &
+    portal_pid=$!
+    portal_checkpoint initial
+fi
 sql -1 -f api/testdata/publish.sql
 consumer bilingual
 sql -1 <<'SQL'
@@ -271,18 +339,23 @@ UPDATE content.releases SET is_live = false WHERE translation_id = 'tr_201';
 UPDATE content.releases SET is_live = true WHERE publication_version = 8;
 SQL
 consumer switched
-if [[ ${PORTAL_TEST:-} == 1 ]]; then
-    SCENARIO=switched node --test checks/portal/article.test.mjs
-fi
+portal_checkpoint switched
 sign_in editor
-session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
+editor_token() {
+    session -f | jq -er 'select(.login == "editor" and (.csrfToken | length > 0)) |
+        "X-CSRF-Token: " + .csrfToken'
+}
+editor_token > "$scratch/token"
 "$pg_bin/pg_ctl" -m fast -w stop
 consumer outage
 check_outage
+portal_checkpoint outage
 start_db
 finish_fixtures
-session -f -o /dev/null
+editor_token | cmp -s "$scratch/token" -
+echo 'Studio editor session retained after PostgreSQL restart'
 consumer switched
+finish_portal
 kill -TERM "$edge_pid"
 wait "$edge_pid"
 edge_pid=
