@@ -56,8 +56,10 @@ if [[ $mode != preview ]]; then
     (cd checks/caddy && go build -covermode=atomic -cover -o "$scratch/caddy" .)
 fi
 if [[ $mode == verify ]]; then
+    sql -c 'GRANT CONNECT ON DATABASE upgrade TO fixture'
     (cd api && PGUSER=content_owner PGDATABASE=upgrade TEST_STUDIO_UPGRADE=1 \
         go test -race -cover -count=1 ./... -args -test.gocoverdir="$scratch/cov")
+    sql -c 'REVOKE CONNECT ON DATABASE upgrade FROM fixture'
     go run "$GOVULNCHECK" -mode=binary "$scratch/caddy"
 fi
 migrate() { PGUSER=content_owner "$scratch/api" migrate; }

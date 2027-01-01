@@ -100,6 +100,18 @@ on 503 (`storage_unavailable`).
 
 Before upgrading a version 1 database, provision the separate `studio_api`
 login with CONNECT only, without role memberships or elevated privileges.
+
+An isolated copy of an older preview may still grant `fixture` access to
+content. Migration rejects these grants before changing the schema. On the
+copy, verify the grants against the original preview. As the grantor, revoke
+only the temporary privileges below. Then retry the migration as `content_owner`.
+
+```sql
+REVOKE SELECT, INSERT, UPDATE, DELETE
+    ON ALL TABLES IN SCHEMA content FROM fixture;
+REVOKE USAGE ON SCHEMA content FROM fixture;
+```
+
 Migration 2 grants read access to accounts and assignments and read, insert
 and delete access to sessions. Only session digests are stored. The upgrade
 check compares the published rows before and after migration.

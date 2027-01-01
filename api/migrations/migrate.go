@@ -21,7 +21,7 @@ WITH runtime AS (
            rolreplication, rolbypassrls
     FROM pg_roles WHERE rolname IN ('content_reader', 'studio_api')
 ), objects AS (
-    SELECT c.oid, c.relname, c.relowner, c.relacl, n.nspname
+    SELECT c.oid, c.relname, c.relowner, c.relacl, c.relpersistence, n.nspname
     FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname IN ('public','content','studio')
 ), grants AS (
@@ -90,6 +90,7 @@ SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT 
     AND NOT EXISTS (
         SELECT FROM objects
         WHERE relowner <> current_user::regrole
+            OR relpersistence <> 'p'
             OR (nspname = 'public' AND (
                 to_regnamespace('content') IS NULL
                 OR (relname NOT IN ('goose_db_version', 'goose_db_version_id_seq',
