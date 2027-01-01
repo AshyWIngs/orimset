@@ -6,6 +6,7 @@ import {
   useHead,
   useLazyAsyncData,
   useNuxtApp,
+  useRequestEvent,
   useResponseHeader,
   useRoute,
 } from '#imports'
@@ -53,7 +54,8 @@ const { data, status } = await useLazyAsyncData(
 
 if (import.meta.server) {
   useResponseHeader('Cache-Control').value = 'no-store'
-  setResponseStatus(data.value?.status ?? 503)
+  const event = useRequestEvent()
+  if (event) setResponseStatus(event, data.value?.status ?? 503)
 }
 
 const loading = computed(
@@ -90,12 +92,7 @@ if (import.meta.client && !initialRender) {
     ref="main"
     class="om-public"
   >
-    <p
-      v-if="loading"
-      role="status"
-    >
-      {{ labels.loading }}
-    </p>
+    <output v-if="loading">{{ labels.loading }}</output>
     <component
       :is="renderer"
       v-else-if="article"
