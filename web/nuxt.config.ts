@@ -5,6 +5,14 @@ import './portal/manifest.ts'
 
 const styles = new URL('../ui/', import.meta.url)
 
+// Nuxt 4.7 supplies this legacy input for both client and server builds.
+function takeNuxtCssSourcemap(css?: { devSourcemap?: boolean }) {
+  if (!css) return
+  const { devSourcemap } = css
+  delete css.devSourcemap
+  return devSourcemap
+}
+
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
   srcDir: 'portal/',
@@ -15,16 +23,14 @@ export default defineNuxtConfig({
   vite: {
     plugins: [
       {
-        // Nuxt 4.7 sets the legacy Vite option for both client and server.
         name: 'nuxt-css-sourcemap',
         config(config) {
-          const css = config.css
-          if (css?.devSourcemap === undefined) return
+          const enabled = takeNuxtCssSourcemap(config.css)
+          if (enabled === undefined) return
           const dev = (config.dev ??= {})
           if (typeof dev.sourcemap !== 'boolean') {
-            dev.sourcemap = { css: css.devSourcemap, ...dev.sourcemap }
+            dev.sourcemap = { css: enabled, ...dev.sourcemap }
           }
-          delete css.devSourcemap
         },
       },
     ],
