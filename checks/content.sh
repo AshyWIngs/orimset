@@ -311,9 +311,10 @@ finish_portal() {
 
 if [[ ${PORTAL_TEST:-} == 1 ]]; then
     make portal-test
-    mkdir "$recovery"
+    # Keep Playwright profiles disposable even if its supervisor cannot clean up.
+    mkdir "$recovery" "$scratch/browser"
     # Give the test its own process group and only the public API and browser settings.
-    env -i PATH="$PATH" HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" API_URL="$API_URL" \
+    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$scratch/browser" API_URL="$API_URL" \
         PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" \
         python3 -c 'import os, sys; os.setsid(); os.execvp("node", sys.argv[1:])' \
         node checks/portal/recovery.test.mjs "$recovery" &

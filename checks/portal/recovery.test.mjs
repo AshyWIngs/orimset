@@ -53,11 +53,12 @@ export function launchPortal(origin, cwd) {
     },
   )
   async function close() {
-    child.kill()
+    const requested = child.kill('SIGTERM')
     const timeout = setTimeout(() => child.kill('SIGKILL'), 5000)
     try {
-      const [, signal] = await exit
-      assert.notEqual(signal, 'SIGKILL', 'Nuxt failed to stop gracefully')
+      const status = await exit
+      assert.ok(requested, 'Nuxt exited before shutdown was requested')
+      assert.deepEqual(status, [0, null], 'Nuxt failed to stop gracefully')
     } finally {
       clearTimeout(timeout)
     }
@@ -318,7 +319,7 @@ async function main(t) {
   process.on('SIGTERM', abort)
   process.on('SIGINT', abort)
   const server = launchPortal(process.env.API_URL)
-  const nuxtExited = () => abort('Nuxt exited')
+  const nuxtExited = (code, reason) => abort(`Nuxt exited (${reason ?? code})`)
   const disconnected = () => abort('Chromium disconnected')
   server.child.once('exit', nuxtExited)
   const interrupted = once(signal, 'abort').then(() => signal.throwIfAborted())
@@ -335,10 +336,16 @@ async function main(t) {
     browser.once('disconnected', disconnected)
     signal.throwIfAborted()
     await Promise.race([verify(browser, base), interrupted])
+  } catch (error) {
+    controller.abort(error)
   } finally {
     server.child.off('exit', nuxtExited)
     browser?.off('disconnected', disconnected)
-    await Promise.all([browser?.close(), server.close()])
+    // Wait for both shutdowns. AbortController retains only the first failure.
+    const results = await Promise.allSettled([browser?.close(), server.close()])
+    for (const result of results) {
+      if (result.status === 'rejected') controller.abort(result.reason)
+    }
   }
   signal.throwIfAborted()
 }
