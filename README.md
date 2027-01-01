@@ -1,7 +1,8 @@
 # Orimset
 
 Orimset provides a read-only Content API for published translations, a separate
-Studio session API, generated TypeScript clients and a [UI style library](ui/README.md).
+Studio session API, generated TypeScript clients, a Nuxt article reader and
+a [UI style library](ui/README.md).
 
 ## Local Content API
 
@@ -136,6 +137,26 @@ check compares the published rows before and after migration.
 a fresh cluster, including interruption and recovery. It compares two generated
 clients, validates responses against the live schema and records coverage.
 
+## Article reader
+
+Keep `make preview` running and set `API_URL` to its printed Content API origin.
+Generate the public SDK before building the reader. From the checkout root:
+
+```sh
+make sdk API_URL="$API_URL"
+make portal
+NUXT_API_URL="$API_URL" NITRO_HOST=127.0.0.1 NITRO_PORT=3303 node web/.output/server/index.mjs
+```
+
+Open [Wiosna](http://127.0.0.1:3303/pl/articles/wiosna) or
+[Lato](http://127.0.0.1:3303/pl/articles/lato), including with JavaScript off.
+The route is `/:locale/articles/:slug`. The server reads only the configured
+Content API origin, using the public SDK without browser credentials. Use a
+trusted origin, without a path or credentials. Keep the local preview on loopback.
+A translation needs its own published address. English at the Wiosna address
+returns 404 in the initial fixture. Stop the API to see 503 with a retry link.
+Stop Nuxt with Ctrl+C. A new API preview has its own port.
+
 ## Verification
 
 Use a standalone Git checkout with Go 1.27.5, a C compiler for the race detector, Node.js 26.15.1 LTS, npm, Bash, jq, Python 3.15.3 with venv and uv 0.14.0 (including uvx). Keep the build independent of private documentation, local credentials and generated analyzer state.
@@ -145,7 +166,7 @@ make setup
 make verify
 ```
 
-Use the current stable Python release. Run setup on a fresh checkout and after dependency changes. It installs the npm lockfile and the exact Python requirements. A new `.venv` contains no bundled pip or setuptools. The tools require registry access.
+Use the current stable Python release. Run setup on a fresh checkout and after dependency changes. It installs the npm lockfile, Playwright Chromium headless shell and the exact Python requirements. On minimal Linux systems, install the Chromium libraries with `node_modules/.bin/playwright install-deps chromium` after setup. A new `.venv` contains no bundled pip or setuptools. The tools require registry access.
 
 [GitHub Actions](.github/workflows/verify.yml) runs setup and verification on pull requests to main, pushes to main, manual dispatch and every Monday at 05:37 UTC.
 
@@ -183,7 +204,10 @@ Codacy analyzes the public repository through its GitHub integration.
 - Go packages under a `public` path segment cannot depend on `admin` or `studio` packages in their own module, including transitively. In `public/` and `portal/` trees ESLint rejects direct private imports, re-exports and literal require or import calls. Check resolved aliases, shared code and public bundles when adding consumers.
 - Run [policy tests](checks/) and require at least 80% line coverage of new or changed executable code. In `checks/`, diff-cover evaluates Python and Node.js reports separately, excluding tests. It compares against the PR base, the previous push tip or locally `origin/main`. Use `make verify BASE_REF=<commit>` for another base. A diff without measurable lines gives no coverage evidence.
 
-Go and TypeScript have separate 80% diff gates. The Go profile comes from the race-enabled API and migration binary. TypeScript coverage measures the handwritten reader. Verify the generated client through the consumer. The local checks do not establish cloud Quality Gate status.
+Go and TypeScript have separate 80% diff gates. The Go profile comes from the race-enabled API and migration binary. TypeScript coverage measures the handwritten reader. A separate portal gate maps
+server execution to Vue and TypeScript sources. With the disposable API running,
+`make verify` builds Nuxt, checks raw HTML and Chromium navigation, and reads a
+new publication with the same build. Verify the generated client through the consumer. The local checks do not establish cloud Quality Gate status.
 
 ## Source limits
 
