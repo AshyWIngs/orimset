@@ -1,0 +1,166 @@
+/* Apply to the smallest subtree that owns a theme. */
+.om-surface {
+  color-scheme: light dark;
+
+  --om-space-1: 0.25rem;
+  --om-space-2: 0.5rem;
+  --om-space-3: 0.75rem;
+  --om-space-4: 1rem;
+  --om-space-6: 1.5rem;
+  --om-space-8: 2rem;
+  --om-radius: 0.5rem;
+  --om-target: 2.75rem;
+  --om-paper: light-dark(#f6f7f9, #101820);
+  --om-panel: light-dark(#fff, #192631);
+  --om-ink: light-dark(#1d2a3c, #f2f6fa);
+  --om-muted: light-dark(#4f6175, #becbd7);
+  --om-line: light-dark(#d7dfe7, #3c5060);
+  --om-control: light-dark(#738398, #8199ad);
+  --om-link: light-dark(#134da2, #a6d1ff);
+  --om-action: light-dark(#15499a, #205abb);
+  --om-action-hover: light-dark(#0f397c, #245fc1);
+  --om-on-action: white;
+  --om-focus: light-dark(#0045b0, #80e9f9);
+  --om-error: light-dark(#aa1934, #ffb7bb);
+  --om-success: light-dark(#096252, #8bead2);
+  --om-warning: light-dark(#814300, #ffce82);
+  --om-font: system-ui, sans-serif;
+  --om-heading: var(--om-font);
+
+  margin: 0;
+  background: var(--om-paper);
+  color: var(--om-ink);
+  font: 1rem/1.55 var(--om-font);
+  overflow-wrap: anywhere;
+}
+
+.om-surface[data-theme='dark'] {
+  color-scheme: dark;
+}
+
+.om-surface[data-theme='light'] {
+  color-scheme: light;
+}
+
+.om-surface,
+.om-surface *,
+.om-surface *::before,
+.om-surface *::after {
+  box-sizing: border-box;
+}
+
+.om-surface :where(h1, h2, h3, p, figure) {
+  margin: 0;
+}
+
+.om-surface :where(h1, h2, h3) {
+  font-family: var(--om-heading);
+  line-height: 1.16;
+  text-wrap: balance;
+}
+
+.om-surface :where(a) {
+  color: var(--om-link);
+  text-underline-offset: 0.18em;
+}
+
+.om-surface :where(a:hover) {
+  text-decoration-thickness: 0.15em;
+}
+
+.om-surface :where(button, input, select, textarea) {
+  font: inherit;
+}
+
+.om-surface :focus-visible {
+  outline: 3px solid var(--om-focus);
+  outline-offset: 3px;
+}
+
+.om-button,
+.om-field {
+  min-block-size: var(--om-target);
+  max-inline-size: 100%;
+  padding: var(--om-space-2) var(--om-space-4);
+  border-radius: var(--om-radius);
+  border: 1px solid var(--om-control);
+  background: var(--om-panel);
+  color: var(--om-ink);
+}
+
+.om-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--om-space-2);
+  font-weight: 650;
+  font-size: 0.9375rem;
+  text-decoration: none;
+  text-align: center;
+  cursor: pointer;
+}
+
+.om-button:hover:not(:disabled) {
+  border-color: var(--om-link);
+  color: var(--om-link);
+}
+
+.om-button[data-intent='primary'] {
+  border-color: transparent;
+  background: var(--om-action);
+  color: var(--om-on-action);
+}
+
+.om-button[data-intent='primary']:hover:not(:disabled) {
+  background: var(--om-action-hover);
+  color: var(--om-on-action);
+}
+
+.om-field {
+  display: block;
+  inline-size: 100%;
+  resize: vertical;
+}
+
+.om-field[aria-invalid='true'] {
+  border: 2px solid var(--om-error);
+}
+
+.om-surface :is(.om-button, .om-field):disabled {
+  cursor: not-allowed;
+  color: var(--om-muted);
+  background: var(--om-paper);
+  border-color: var(--om-line);
+}
+
+.om-meta {
+  font-size: 0.875rem;
+  color: var(--om-muted);
+}
+
+.om-stack {
+  display: grid;
+  gap: var(--om-space-4);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.om-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--om-space-3);
+}
+
+.om-row > * {
+  min-inline-size: 0;
+}
+
+@media (forced-colors: active) {
+  .om-button {
+    border-color: ButtonText;
+  }
+
+  .om-field[aria-invalid='true'] {
+    border-style: dashed;
+  }
+}

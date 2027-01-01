@@ -1,6 +1,6 @@
 # Orimset
 
-Orimset is a planned CMS with a Go API, Vue and Nuxt rendering, PostgreSQL per installation and Caddy at the edge. This repository contains quality checks. There is no application or deployment target yet.
+Orimset is a planned CMS with a Go API, Vue and Nuxt rendering, PostgreSQL per installation and Caddy at the edge. This repository contains quality checks and the [UI style library](ui/README.md). There is no application or deployment target yet.
 
 ## Verification
 
