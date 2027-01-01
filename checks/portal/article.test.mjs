@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict'
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtempDisposable } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { join, resolve } from 'node:path'
 import { env, execPath } from 'node:process'
 import { test } from 'node:test'
-import { promisify } from 'node:util'
 import { chromium } from 'playwright'
 import { createRegistry } from '../../web/portal/registry.ts'
 
@@ -272,37 +271,50 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
   }
 })
 
-async function buildWithoutRenderers(root) {
-  const source = join(root, 'web/portal')
-  await cp('web/portal', source, { recursive: true })
-  await Promise.all([
-    cp('sdk/public/dist', join(root, 'sdk/public/dist'), { recursive: true }),
-    cp('ui', join(root, 'ui'), { recursive: true }),
-    cp('web/nuxt.config.ts', join(root, 'web/nuxt.config.ts')),
-    cp('web/package.json', join(root, 'web/package.json')),
-    cp('checks/portal/fixtures/empty/registry.ts', join(source, 'registry.ts')),
-  ])
-  await promisify(execFile)(
-    resolve('node_modules/.bin/nuxt'),
-    ['build', 'web'],
-    {
-      cwd: root,
-      env: {
-        ...env,
-        NUXT_TELEMETRY_DISABLED: '1',
-        NODE_V8_COVERAGE: undefined,
-        PORTAL_COVERAGE: undefined,
-      },
-    },
+async function buildWithoutRenderers(root, signal) {
+  await cp('web/portal', join(root, 'web/portal'), { recursive: true })
+  await cp('sdk/public/dist', join(root, 'sdk/public/dist'), {
+    recursive: true,
+  })
+  await cp('ui', join(root, 'ui'), { recursive: true })
+  await cp('web/nuxt.config.ts', join(root, 'web/nuxt.config.ts'))
+  await cp('web/package.json', join(root, 'web/package.json'))
+  await cp(
+    'checks/portal/fixtures/empty/registry.ts',
+    join(root, 'web/portal/registry.ts'),
   )
+  signal.throwIfAborted()
+  const build = spawn(resolve('node_modules/.bin/nuxt'), ['build', 'web'], {
+    cwd: root,
+    stdio: 'inherit',
+    timeout: 45000,
+    env: {
+      ...env,
+      NUXT_TELEMETRY_DISABLED: '1',
+      NODE_V8_COVERAGE: undefined,
+      PORTAL_COVERAGE: undefined,
+    },
+  })
+  const stop = () => build.kill()
+  signal.addEventListener('abort', stop, { once: true })
+  const [code] = await once(build, 'close')
+  signal.removeEventListener('abort', stop)
+  signal.throwIfAborted()
+  assert.equal(code, 0, 'The build without registered renderers failed')
 }
 
 async function checkFallback(t, origin, state, base) {
   await mkdir('coverage', { recursive: true })
-  const root = await mkdtemp('coverage/portal-')
-  t.after(() => rm(root, { recursive: true, force: true }))
+  const dir = await mkdtempDisposable('coverage/portal-')
+  // A test timeout can run parent hooks while the build is still writing.
+  await renderFallback(t, origin, state, base, dir.path).finally(() =>
+    dir.remove(),
+  )
+}
+
+async function renderFallback(t, origin, state, base, root) {
+  await buildWithoutRenderers(root, t.signal)
   await t.test('HTML without registered renderers', async (child) => {
-    await buildWithoutRenderers(root)
     const fallback = await portal(child, origin, root)
     state.summary = 'Pierwsze kwiaty.'
     const regular = await html(base, spring, 200)
