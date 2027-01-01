@@ -9,6 +9,7 @@ import { test } from 'node:test'
 import { clearTimeout, setTimeout } from 'node:timers'
 import { setTimeout as delay } from 'node:timers/promises'
 import { chromium } from 'playwright'
+import bundle from 'playwright-core/lib/coreBundle'
 
 export const spring = '/pl/articles/wiosna'
 export const summer = '/pl/articles/lato'
@@ -26,6 +27,14 @@ export const missing = {
 export const body = 'W parku kwitną jabłonie.'
 const privateData =
   /PRIVATE_|DRAFT_|internal_key|admin\.|\/studio\/|127\.0\.0\.1|probe-credential/
+
+// setup installs only the headless shell. chromium.executablePath() resolves
+// the full browser, so use the registry shipped with the locked Playwright.
+export function chromiumShell() {
+  return bundle.registry.registry
+    .findExecutable('chromium-headless-shell')
+    .executablePathOrDie('javascript')
+}
 
 export function launchPortal(origin, cwd) {
   const child = spawn(process.execPath, ['web/.output/server/index.mjs'], {
@@ -305,6 +314,33 @@ function abort(reason) {
   controller.abort(new Error(`Portal recovery interrupted: ${reason}`))
 }
 
+export function bounded(operation, timeout, message) {
+  const expired = delay(timeout, undefined, { ref: false }).then(() =>
+    assert.fail(message),
+  )
+  return Promise.race([operation, expired])
+}
+
+async function closeBrowser(browser, session) {
+  if (!browser) return
+  assert.ok(browser.isConnected(), 'Chromium disconnected before shutdown')
+  // With connectOverCDP, browser.close() disconnects only the transport.
+  // Ask the browser itself to exit. Bash owns its process and confirms exit.
+  if (session) {
+    const closed = once(browser, 'disconnected')
+    const requested = session.send('Browser.close')
+    log('Portal recovery closing Chromium')
+    await bounded(
+      Promise.all([requested, closed]),
+      5000,
+      'Timed out closing Chromium',
+    ).catch((error) => controller.abort(error))
+  }
+  if (browser.isConnected()) {
+    await bounded(browser.close(), 2000, 'Timed out disconnecting Chromium')
+  }
+}
+
 async function main(t) {
   t.signal.addEventListener('abort', () => abort('test timeout'), {
     once: true,
@@ -313,6 +349,9 @@ async function main(t) {
     /^http:\/\/127\.0\.0\.1:\d+$/.test(process.env.API_URL),
     'Expected a loopback API URL',
   )
+  const endpoint = process.env.PORTAL_CDP_URL
+  assert.match(endpoint, /^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/)
+  assert.equal(new globalThis.URL(endpoint).origin, endpoint)
   const directory = process.argv[2]
   assert.match(directory, /^\/tmp\/orimset-pg\.[a-zA-Z0-9]{8}\/recovery$/)
   const originalCwd = process.cwd()
@@ -326,16 +365,17 @@ async function main(t) {
   server.child.once('exit', nuxtExited)
   const interrupted = once(signal, 'abort').then(() => signal.throwIfAborted())
   let browser
+  let session
   try {
     const base = await Promise.race([server.ready, interrupted])
     log(`Portal recovery run=${directory} pid=${server.child.pid} url=${base}`)
-    // Always await launch so a signal cannot orphan a partially started browser.
-    browser = await chromium.launch({
-      handleSIGINT: false,
-      handleSIGTERM: false,
-      timeout: 10000,
-    })
+    browser = await chromium.connectOverCDP(endpoint, { timeout: 5000 })
     browser.once('disconnected', disconnected)
+    session = await bounded(
+      browser.newBrowserCDPSession(),
+      5000,
+      'Timed out creating Chromium session',
+    )
     signal.throwIfAborted()
     await Promise.race([verify(browser, base), interrupted])
   } catch (error) {
@@ -344,7 +384,10 @@ async function main(t) {
     server.child.off('exit', nuxtExited)
     browser?.off('disconnected', disconnected)
     // Wait for both shutdowns. AbortController retains only the first failure.
-    const results = await Promise.allSettled([browser?.close(), server.close()])
+    const results = await Promise.allSettled([
+      closeBrowser(browser, session),
+      server.close(),
+    ])
     for (const result of results) {
       if (result.status === 'rejected') controller.abort(result.reason)
     }

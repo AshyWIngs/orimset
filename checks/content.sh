@@ -42,39 +42,102 @@ scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
 server=
 edge_pid=
 portal_pid=
+browser_pid=
 recovery="$scratch/recovery"
 mode=${1:-verify}
 source checks/studio.sh
-stop_portal() {
-    local deadline=$((SECONDS + 20))
-    kill -TERM "$portal_pid" 2>/dev/null || true
-    while kill -0 "$portal_pid" 2>/dev/null && (( SECONDS < deadline )); do
+
+# Both session leaders are direct children. Check their groups as well because
+# a crashed supervisor can leave Nuxt behind, and Chromium has renderer workers.
+portal_running() {
+    local pid
+    for pid in "$portal_pid" "$browser_pid"; do
+        [[ -n $pid ]] || continue
+        if kill -0 "$pid" 2>/dev/null || kill -0 -- "-$pid" 2>/dev/null; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+wait_for_portal_exit() {
+    local deadline=$((SECONDS + $1))
+    while portal_running; do
+        if (( SECONDS >= deadline )); then return 1; fi
         sleep 0.1
     done
-    # The supervisor may itself have crashed, leaving Nuxt in its private group.
-    kill -KILL -- "-$portal_pid" 2>/dev/null || true
-    wait "$portal_pid" 2>/dev/null || true
+}
+
+wait_for_exit() {
+    local pid=$1 deadline=$((SECONDS + $2))
+    while kill -0 "$pid" 2>/dev/null; do
+        if (( SECONDS >= deadline )); then
+            echo "Timed out waiting for PID $pid" >&2
+            return 1
+        fi
+        sleep 0.1
+    done
+}
+
+stop_portal() {
+    local pid
+    if [[ -n $portal_pid ]]; then
+        kill -TERM "$portal_pid" 2>/dev/null || true
+        # Let the coordinator request a graceful browser shutdown first.
+        wait_for_exit "$portal_pid" 10 || true
+    fi
+    for pid in "$portal_pid" "$browser_pid"; do
+        [[ -n $pid ]] || continue
+        kill -TERM -- "-$pid" 2>/dev/null || true
+    done
+    if ! wait_for_portal_exit 2; then
+        for pid in "$portal_pid" "$browser_pid"; do
+            [[ -n $pid ]] || continue
+            # Also cover interruption between fork and setsid.
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        done
+        if ! wait_for_portal_exit 5; then
+            echo "Portal processes did not stop. Retaining $scratch" >&2
+            return 1
+        fi
+    fi
+    for pid in "$portal_pid" "$browser_pid"; do
+        if [[ -n $pid ]]; then wait "$pid" 2>/dev/null || true; fi
+    done
 }
 
 cleanup() {
-    local status=$?
+    local status=$? stopped=1 pid
     trap '' INT TERM
-    if [[ -n $portal_pid ]]; then stop_portal; fi
-    if [[ -n $edge_pid ]]; then
-        kill "$edge_pid" 2>/dev/null || true
-        wait "$edge_pid" || true
+    if [[ -n $portal_pid || -n $browser_pid ]]; then
+        stop_portal || stopped=0
     fi
-    if [[ -n $server ]]; then
-        kill "$server" 2>/dev/null || true
-        wait "$server" || true
-    fi
+    for pid in "$edge_pid" "$server"; do
+        [[ -n $pid ]] || continue
+        kill -TERM "$pid" 2>/dev/null || true
+        if ! wait_for_exit "$pid" 5; then
+            kill -KILL "$pid" 2>/dev/null || true
+            if ! wait_for_exit "$pid" 5; then
+                stopped=0
+                continue
+            fi
+        fi
+        wait "$pid" || true
+    done
     if [[ -f $scratch/data/postmaster.pid ]]; then
         "$pg_bin/pg_ctl" -D "$scratch/data" -m fast -w stop || {
             if (( status == 0 )); then status=1; fi
             exit "$status"
         }
     fi
-    rm -rf -- "$scratch"
+    if (( stopped )); then
+        rm -rf -- "$scratch" || stopped=0
+    fi
+    if (( status == 0 && ! stopped )); then status=1; fi
+    if [[ -n $portal_pid || -n $browser_pid ]]; then
+        echo "Portal cleanup status=$status"
+    fi
+    exit "$status"
 }
 trap cleanup EXIT
 trap 'exit 130' INT TERM
@@ -297,28 +360,63 @@ portal_checkpoint() {
 finish_portal() {
     [[ -n $portal_pid ]] || return 0
     portal_checkpoint recovered
-    local deadline=$((SECONDS + 20))
-    while kill -0 "$portal_pid" 2>/dev/null; do
+    # Reap the coordinator first. Its error must survive even if Chromium
+    # still needs a forced shutdown after the final acknowledgement.
+    wait_for_exit "$portal_pid" 10
+    wait "$portal_pid"
+    if ! wait_for_portal_exit 5; then
+        echo 'Portal process groups did not stop' >&2
+        return 1
+    fi
+    wait "$browser_pid"
+    portal_pid=
+    browser_pid=
+}
+
+start_portal() {
+    local shell_path port deadline postmaster
+    local profile="$scratch/browser/profile"
+    local -a isolated=(env -i PATH="$PATH" HOME="$scratch/browser" TMPDIR="$scratch/browser")
+    local -a leader=(python3 -c 'import os, sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])')
+    mkdir -p "$recovery" "$profile"
+    shell_path=$(node --input-type=module -e "
+        import { chromiumShell } from './checks/portal/recovery.test.mjs'
+        console.log(chromiumShell())
+    ")
+    [[ $shell_path == /* && -x $shell_path ]]
+    # Match Playwright's headless shell settings. Keep the debug endpoint local
+    # and let Chromium allocate the port and publish it in the private profile.
+    "${isolated[@]}" "${leader[@]}" "$shell_path" --user-data-dir="$profile" \
+        --remote-debugging-address=127.0.0.1 --remote-debugging-port=0 \
+        --disable-background-networking --disable-component-update --disable-sync \
+        --no-first-run --no-default-browser-check --disable-dev-shm-usage --no-sandbox \
+        > "$scratch/browser.log" 2>&1 &
+    browser_pid=$!
+    deadline=$((SECONDS + 10))
+    while ! read -r port 2>/dev/null < "$profile/DevToolsActivePort"; do
+        if ! kill -0 "$browser_pid" 2>/dev/null; then
+            echo 'Chromium exited before publishing its port' >&2
+            wait "$browser_pid"
+            return 1
+        fi
         if (( SECONDS >= deadline )); then
-            echo 'Portal test did not shut down' >&2
+            echo 'Timed out waiting for Chromium' >&2
             return 1
         fi
         sleep 0.1
     done
-    wait "$portal_pid"
-    portal_pid=
+    [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )) || return 1
+    "${isolated[@]}" API_URL="$API_URL" PORTAL_CDP_URL="http://127.0.0.1:$port" \
+        "${leader[@]}" node checks/portal/recovery.test.mjs "$recovery" &
+    portal_pid=$!
+    read -r postmaster < "$PGDATA/postmaster.pid"
+    echo "Portal recovery supervisor=$portal_pid browser=$browser_pid" \
+        "scratch=$scratch bash=$$ postgres=$postmaster"
 }
 
 if [[ ${PORTAL_TEST:-} == 1 ]]; then
     make portal-test
-    # Keep Playwright profiles disposable even if its supervisor cannot clean up.
-    mkdir "$recovery" "$scratch/browser"
-    # Give the test its own process group and only the public API and browser settings.
-    env -i PATH="$PATH" HOME="$HOME" TMPDIR="$scratch/browser" API_URL="$API_URL" \
-        PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-}" \
-        python3 -c 'import os, sys; os.setsid(); os.execvp("node", sys.argv[1:])' \
-        node checks/portal/recovery.test.mjs "$recovery" &
-    portal_pid=$!
+    start_portal
     portal_checkpoint initial
 fi
 sql -1 -f api/testdata/publish.sql
@@ -358,9 +456,11 @@ echo 'Studio editor session retained after PostgreSQL restart'
 consumer switched
 finish_portal
 kill -TERM "$edge_pid"
+wait_for_exit "$edge_pid" 5
 wait "$edge_pid"
 edge_pid=
 kill -TERM "$server"
+wait_for_exit "$server" 5
 wait "$server"
 server=
 go tool covdata textfmt -i="$scratch/cov" -o="$scratch/profile"
