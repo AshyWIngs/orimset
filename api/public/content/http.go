@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/AshyWIngs/orimset/api/internal/docs"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/jackc/pgx/v5"
@@ -87,12 +88,7 @@ func errorResponses() map[string]*huma.Response {
 }
 
 func Handler(db *pgxpool.Pool) http.Handler {
-	cfg := huma.DefaultConfig("Orimset Content API", "1.0.0")
-	cfg.CreateHooks = nil
-	cfg.SchemasPath = ""
-	cfg.DocsRenderer = huma.DocsRendererSwaggerUI
-	cfg.DocsRendererConfig = map[string]any{"validatorUrl": nil}
-	cfg.Formats = map[string]huma.Format{jsonType: huma.DefaultFormats[jsonType]}
+	cfg := docs.Config("Orimset Content API")
 	router := http.NewServeMux()
 	api := humago.New(router, cfg)
 	huma.Register(api, huma.Operation{
@@ -112,10 +108,10 @@ func Handler(db *pgxpool.Pool) http.Handler {
 		}
 		return &response{Body: p}, nil
 	})
-	registerDocs(router)
+	docs.Register(router)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == cfg.DocsPath {
-			router.ServeHTTP(localDocs{w}, r)
+			router.ServeHTTP(docs.Local{ResponseWriter: w}, r)
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, prefix) || r.Method != http.MethodGet {
