@@ -38,7 +38,7 @@ const targets = [
   ['PATCH', recordPath],
   ['POST', readyPath],
   ['POST', publishPath],
-]
+] as const
 
 function route(request: Request) {
   const url = new URL(request.url)
@@ -47,12 +47,12 @@ function route(request: Request) {
     .replace(/\/records\/~?[a-zA-Z0-9_-]+/, '/records/{id}')
     .replace(/\/translations\/[a-z]+\//, '/translations/{locale}/')
   const target = path.startsWith(collectionPath) ? path : path + url.search
-  const allowed = targets.some(
+  const allowed = targets.find(
     ([method, template]) => request.method === method && target === template,
   )
   if (url.origin !== baseUrl || !allowed)
     throw new Error('Unexpected Studio request')
-  return path
+  return { path, method: allowed[0], resource: url.pathname + url.search }
 }
 
 await test('Reject unexpected Studio origins, routes and methods', () => {
@@ -81,17 +81,31 @@ export const dispatcher = new Pool(baseUrl, {
 })
 export const localFetch: typeof fetch = async (input, init) => {
   const request = new Request(input, init)
-  route(request)
-  const options = {
-    dispatcher,
-    redirect: 'error',
-    method: request.method,
-    headers: request.headers,
+  const { method, resource } = route(request)
+  // Pool.request accepts a path on the fixed TLS origin and does not
+  // follow redirects. Never forward credentials to a URL from the caller.
+  const { statusCode, headers, body } = await dispatcher.request({
+    method,
+    path: resource,
+    headers: Object.fromEntries(request.headers),
     signal: request.signal,
-    body: request.body ? await request.arrayBuffer() : undefined,
-  } as const
-  const { pathname, search } = new URL(request.url)
-  return fetch(`https://studio.localhost:${port}${pathname}${search}`, options)
+    body: request.body ? Buffer.from(await request.arrayBuffer()) : undefined,
+  })
+  const bytes = await body.arrayBuffer()
+  assert.ok(statusCode < 300 || statusCode >= 400, 'Unexpected redirect')
+  const responseHeaders = new Headers()
+  for (const [key, value] of Object.entries(headers)) {
+    if (value === undefined) continue
+    // In particular, keep each Set-Cookie value separate.
+    for (const entry of Array.isArray(value) ? value : [value]) {
+      responseHeaders.append(key, entry)
+    }
+  }
+  if (statusCode === 204) assert.equal(bytes.byteLength, 0)
+  return new Response(statusCode === 204 ? null : bytes, {
+    status: statusCode,
+    headers: responseHeaders,
+  })
 }
 export const client = { baseUrl, fetch: localFetch }
 export const editor = {
@@ -133,7 +147,10 @@ export function check(
   assert.ok(request && response, 'Studio request failed')
   assert.equal(response.status, status)
   assert.ok(response.headers.get('cache-control') === 'no-store')
-  const operation = operationFor(route(request), request.method.toLowerCase())
+  const operation = operationFor(
+    route(request).path,
+    request.method.toLowerCase(),
+  )
   const responses = new Map(
     Object.entries<{ content?: { 'application/json': { schema: object } } }>(
       operation.responses,
