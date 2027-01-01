@@ -14,6 +14,9 @@ const summer = '/pl/articles/lato'
 const english = '/en/articles/wiosna'
 const polish = '/pl/articles/a%2Fb'
 const russian = '/ru/articles/a%00b'
+const invalidUtf8 = 'a%FFb'
+const malformedSlash = 'a%2Fb%FF'
+const malformedNull = 'a%00b%'
 const missing = {
   pl: { lang: 'pl', message: 'Ten artykuł nie jest dostępny po polsku.' },
   ru: { lang: 'ru', message: 'Статья недоступна на русском языке.' },
@@ -151,6 +154,10 @@ async function invalidAddresses(base, state) {
     missingHtml(base, '/kk/articles/a%2Fb', missing.kk),
     missingHtml(base, '/en/articles/a%00b', missing.en),
     missingHtml(base, '/eng/articles/a%2Fb', missing.unknown),
+    ...[invalidUtf8, malformedSlash, malformedNull].flatMap((slug) => [
+      missingHtml(base, '/pl/articles/' + slug, missing.pl),
+      html(base, '/api/article?locale=pl&slug=' + slug, 404),
+    ]),
   ])
   assert.deepEqual(state.requests.slice(first), [])
 }
@@ -179,6 +186,11 @@ async function missingInBrowser(page, { lang, message }) {
   assert.equal(await page.locator('h1').innerText(), message)
   assert.equal(await page.locator('main').innerText(), message)
   assert.equal(await page.locator('article, main a').count(), 0)
+}
+
+async function invalidNavigation(page, slug) {
+  await navigate(page, '/pl/articles/' + slug, 'pl')
+  await missingInBrowser(page, missing.pl)
 }
 
 async function readInBrowser(t, base, state) {
@@ -226,6 +238,12 @@ async function readInBrowser(t, base, state) {
   await page.reload()
   await hydrated(page)
   await missingInBrowser(page, missing.pl)
+  await invalidNavigation(page, invalidUtf8)
+  await invalidNavigation(page, malformedSlash)
+  await invalidNavigation(page, malformedNull)
+  await page.reload()
+  await hydrated(page)
+  await missingInBrowser(page, missing.pl)
   assert.deepEqual(state.requests.slice(first), [])
   assert.deepEqual(errors, [])
 }
@@ -243,7 +261,7 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
     await directReads(base)
     await invalidAddresses(base, state)
     await html(base, '/%70l/Articles/wiosna%3Fb', 404)
-    const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb']
+    const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb', 'a%25FFb']
     const first = state.requests.length
     await Promise.all(
       encoded.map((slug) =>

@@ -20,7 +20,7 @@ defineOptions({ name: 'ArticlePage' })
 definePageMeta({ key: (route) => route.path })
 const route = useRoute()
 const { locale, slug } = route.params
-const address = articleAddress(locale, slug)
+const address = articleAddress(route.path, locale, slug)
 const labels = messages(typeof locale === 'string' ? locale : '')
 const renderer = { reader: ArticleReader, fallback: ArticleText }[
   resolveRenderer(articleRenderer)
