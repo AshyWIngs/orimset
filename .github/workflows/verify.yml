@@ -64,6 +64,7 @@ jobs:
             coverage/web.info
             coverage/go.out
             coverage/reader.info
+            coverage/portal/lcov.info
           if-no-files-found: error
           retention-days: 1
       - name: Report available releases
@@ -91,6 +92,7 @@ jobs:
           name: coverage
           path: coverage
       - run: test -s coverage/checks.xml && test -s coverage/web.info && test -s coverage/go.out && test -s coverage/reader.info
+      - run: test -s coverage/portal/lcov.info
       # JGit cannot read this repository's SHA-256 index. Scan the clean checkout.
       # The public commit ID below is not an API key (v9.0.0).
       # nosemgrep: generic.secrets.security.detected-sonarqube-docs-api-key.detected-sonarqube-docs-api-key
@@ -104,10 +106,10 @@ jobs:
             -Dsonar.sources=.
             -Dsonar.python.version=3.15
             -Dsonar.tests=checks,api,sdk/consumer
-            -Dsonar.test.inclusions=checks/test_*.py,checks/*.test.mjs,api/**/*_test.go,api/testdata/*.sql,sdk/consumer/*.test.ts
+            -Dsonar.test.inclusions=checks/test_*.py,checks/**/*.test.mjs,api/**/*_test.go,api/testdata/*.sql,sdk/consumer/*.test.ts
             -Dsonar.exclusions=coverage/**,.git/**
             -Dsonar.python.coverage.reportPaths=coverage/checks.xml
-            -Dsonar.javascript.lcov.reportPaths=coverage/web.info,coverage/reader.info
+            -Dsonar.javascript.lcov.reportPaths=coverage/web.info,coverage/reader.info,coverage/portal/lcov.info
             -Dsonar.go.coverage.reportPaths=coverage/go.out
             -Dsonar.scm.disabled=true
             -Dsonar.scm.revision=${{ github.event.pull_request.head.sha || github.sha }}

@@ -15,6 +15,7 @@ DIFF_OPTS = --compare-branch "$(BASE_REF)" --include-untracked --fail-under=80
 
 setup:
 	npm ci --ignore-scripts --include=dev --no-fund --no-audit
+	PLAYWRIGHT_SKIP_BROWSER_GC=1 node_modules/.bin/playwright install chromium --only-shell
 	uv venv --python 3.15.3 --allow-existing .venv
 	uv pip install --python .venv/bin/python --only-binary :all: --no-deps -r requirements.txt
 	uv pip check --python .venv/bin/python
@@ -58,7 +59,8 @@ verify: audit analyze
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/web.info $(DIFF_OPTS)
 	.venv/bin/python -B checks/verify.py
-	$(MAKE) content
+	$(MAKE) content PORTAL_TEST=1
+	.venv/bin/diff-cover coverage/portal/lcov.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/reader.info $(DIFF_OPTS)
 
@@ -74,3 +76,17 @@ sdk:
 	curl --noproxy 127.0.0.1 -fsS "$(API_URL)/openapi.json" -o coverage/openapi.json
 	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/openapi.json -o sdk/public/generated
 	node_modules/.bin/tsc -p sdk/public
+
+.PHONY: portal portal-test
+portal portal-test: export NUXT_TELEMETRY_DISABLED := 1
+portal:
+	node_modules/.bin/nuxt typecheck web
+	node_modules/.bin/nuxt build web
+
+portal-test: export PORTAL_COVERAGE := 1
+portal-test: portal
+	node_modules/.bin/mcr --reports lcovonly --entryFilter '**/web/.output/server/chunks/**' \
+		--outputFilter 'web/portal/**' --outputDir coverage/portal \
+		node --test checks/portal/article.test.mjs
+	grep -q '^SF:web/portal/server/read.ts' coverage/portal/lcov.info
+	grep -q '^SF:web/portal/pages/.*.vue' coverage/portal/lcov.info

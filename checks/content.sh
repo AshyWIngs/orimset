@@ -136,6 +136,7 @@ node --test --experimental-test-coverage --test-coverage-include='sdk/consumer/p
     --test-reporter=spec --test-reporter-destination=stdout \
     --test-reporter=lcov --test-reporter-destination=coverage/reader.info sdk/consumer/consumer.test.ts
 
+if [[ ${PORTAL_TEST:-} == 1 ]]; then make portal-test; fi
 sql -1 -f api/testdata/publish.sql
 consumer bilingual
 sql -1 <<'SQL'
@@ -155,6 +156,9 @@ UPDATE content.releases SET is_live = false WHERE translation_id = 'tr_201';
 UPDATE content.releases SET is_live = true WHERE publication_version = 8;
 SQL
 consumer switched
+if [[ ${PORTAL_TEST:-} == 1 ]]; then
+    SCENARIO=switched node --test checks/portal/article.test.mjs
+fi
 pg_ctl -m fast -w stop
 consumer outage
 start_db
