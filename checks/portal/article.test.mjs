@@ -1,9 +1,8 @@
 import assert from 'node:assert/strict'
 import { execFile, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { cp, mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
-import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { env, execPath } from 'node:process'
 import { test } from 'node:test'
@@ -17,11 +16,14 @@ const english = '/en/articles/wiosna'
 const polish = '/pl/articles/a%2Fb'
 const russian = '/ru/articles/a%00b'
 const missing = {
-  pl: 'Ten artykuł nie jest dostępny po polsku.',
-  ru: 'Статья недоступна на русском языке.',
-  kk: 'Бұл мақала қазақ тілінде қолжетімсіз.',
-  en: 'This article is unavailable in English.',
-  unknown: 'This article is unavailable in the requested language.',
+  pl: { lang: 'pl', message: 'Ten artykuł nie jest dostępny po polsku.' },
+  ru: { lang: 'ru', message: 'Статья недоступна на русском языке.' },
+  kk: { lang: 'kk', message: 'Бұл мақала қазақ тілінде қолжетімсіз.' },
+  en: { lang: 'en', message: 'This article is unavailable in English.' },
+  unknown: {
+    lang: 'en',
+    message: 'This article is unavailable in the requested language.',
+  },
 }
 const body = 'W parku kwitną jabłonie.'
 const privateData =
@@ -111,7 +113,7 @@ async function html(base, path, status) {
 function assertSpring(page) {
   assert.match(page, /data-publication-version="7"/)
   assert.match(page, /<h1[^>]*>Wiosna<\/h1>/)
-  assert.ok(page.includes('<p>' + body + '</p>'))
+  assert.match(page, /<p>W parku kwitną jabłonie\.<\/p>/)
   assert.doesNotMatch(page, /Opis|article-lead"|Zielony sad/)
 }
 
@@ -122,14 +124,14 @@ async function directReads(base) {
   assert.match(second, />Długi dzień\.<\/p>/)
   assert.doesNotMatch(second, /mediaRef|illustration|Wiosna/)
   await Promise.all([
-    missingHtml(base, english, 'en'),
-    missingHtml(base, '/pl/articles/missing', 'pl'),
-    missingHtml(base, '/eng/articles/wiosna', 'en', missing.unknown),
+    missingHtml(base, english, missing.en),
+    missingHtml(base, '/pl/articles/missing', missing.pl),
+    missingHtml(base, '/eng/articles/wiosna', missing.unknown),
   ])
   await html(base, '/api/article?slug=wiosna&locale=en&locale=pl', 404)
 }
 
-async function missingHtml(base, path, lang, message = missing[lang]) {
+async function missingHtml(base, path, { lang, message }) {
   const text = await html(base, path, 404)
   assert.doesNotMatch(text, /Wiosna|jabłonie|<article|<main[^>]*>.*<a /)
   assert.equal(text.match(/<html[^>]* lang="([^"]+)"/)?.[1], lang, path)
@@ -145,11 +147,11 @@ async function missingHtml(base, path, lang, message = missing[lang]) {
 async function invalidAddresses(base, state) {
   const first = state.requests.length
   await Promise.all([
-    missingHtml(base, russian, 'ru'),
-    missingHtml(base, polish, 'pl'),
-    missingHtml(base, '/kk/articles/a%2Fb', 'kk'),
-    missingHtml(base, '/en/articles/a%00b', 'en'),
-    missingHtml(base, '/eng/articles/a%2Fb', 'en', missing.unknown),
+    missingHtml(base, russian, missing.ru),
+    missingHtml(base, polish, missing.pl),
+    missingHtml(base, '/kk/articles/a%2Fb', missing.kk),
+    missingHtml(base, '/en/articles/a%00b', missing.en),
+    missingHtml(base, '/eng/articles/a%2Fb', missing.unknown),
   ])
   assert.deepEqual(state.requests.slice(first), [])
 }
@@ -172,11 +174,11 @@ async function hydrated(page) {
   )
 }
 
-async function missingInBrowser(page, lang) {
+async function missingInBrowser(page, { lang, message }) {
   assert.equal(await page.locator('html').getAttribute('lang'), lang)
-  assert.equal(await page.title(), missing[lang])
-  assert.equal(await page.locator('h1').innerText(), missing[lang])
-  assert.equal(await page.locator('main').innerText(), missing[lang])
+  assert.equal(await page.title(), message)
+  assert.equal(await page.locator('h1').innerText(), message)
+  assert.equal(await page.locator('main').innerText(), message)
   assert.equal(await page.locator('article, main a').count(), 0)
 }
 
@@ -219,12 +221,12 @@ async function readInBrowser(t, base, state) {
   await hydrated(page)
   const first = state.requests.length
   await navigate(page, russian, 'ru')
-  await missingInBrowser(page, 'ru')
+  await missingInBrowser(page, missing.ru)
   await navigate(page, polish, 'pl')
-  await missingInBrowser(page, 'pl')
+  await missingInBrowser(page, missing.pl)
   await page.reload()
   await hydrated(page)
-  await missingInBrowser(page, 'pl')
+  await missingInBrowser(page, missing.pl)
   assert.deepEqual(state.requests.slice(first), [])
   assert.deepEqual(errors, [])
 }
@@ -245,7 +247,9 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
     const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb']
     const first = state.requests.length
     await Promise.all(
-      encoded.map((slug) => missingHtml(base, '/pl/articles/' + slug, 'pl')),
+      encoded.map((slug) =>
+        missingHtml(base, '/pl/articles/' + slug, missing.pl),
+      ),
     )
     assert.deepEqual(
       state.requests
@@ -257,9 +261,7 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
         .sort(),
     )
     await readInBrowser(t, base, state)
-    await t.test('HTML without registered renderers', (child) =>
-      checkFallback(child, origin, state, base),
-    )
+    await checkFallback(t, origin, state, base)
   }
   assert.ok(state.requests.length)
   for (const { headers } of state.requests) {
@@ -274,21 +276,12 @@ async function buildWithoutRenderers(root) {
   const source = join(root, 'web/portal')
   await cp('web/portal', source, { recursive: true })
   await Promise.all([
-    ...['node_modules', 'sdk', 'ui'].map((dir) =>
-      symlink(resolve(dir), join(root, dir), 'dir'),
-    ),
+    cp('sdk/public/dist', join(root, 'sdk/public/dist'), { recursive: true }),
+    cp('ui', join(root, 'ui'), { recursive: true }),
     cp('web/nuxt.config.ts', join(root, 'web/nuxt.config.ts')),
     cp('web/package.json', join(root, 'web/package.json')),
+    cp('checks/portal/fixtures/empty/registry.ts', join(source, 'registry.ts')),
   ])
-  // Keep the production manifest and renderer selection, but register no entries.
-  const registry = join(source, 'registry.ts')
-  await rename(registry, join(source, 'factory.ts'))
-  await writeFile(
-    registry,
-    `import { createRegistry as create } from './factory'
-export const createRegistry = (_, fallback) => create([], fallback)
-`,
-  )
   await promisify(execFile)(
     resolve('node_modules/.bin/nuxt'),
     ['build', 'web'],
@@ -305,20 +298,19 @@ export const createRegistry = (_, fallback) => create([], fallback)
 }
 
 async function checkFallback(t, origin, state, base) {
-  const root = await mkdtemp(join(tmpdir(), 'orimset-portal-'))
-  try {
+  await mkdir('coverage', { recursive: true })
+  const root = await mkdtemp('coverage/portal-')
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await t.test('HTML without registered renderers', async (child) => {
     await buildWithoutRenderers(root)
-    const fallback = await portal(t, origin, root)
+    const fallback = await portal(child, origin, root)
     state.summary = 'Pierwsze kwiaty.'
     const regular = await html(base, spring, 200)
-    assert.ok(regular.includes('>' + state.summary + '</p>'))
+    assert.match(regular, />Pierwsze kwiaty\.<\/p>/)
     const page = await html(fallback, spring, 200)
     const article = page.match(/<article[^>]*>.*?<\/article>/s)?.[0]
     assert.ok(article)
     assertSpring(article)
     assert.ok(!article.includes(state.summary))
-  } finally {
-    // Register cleanup after the server exit hook, including on failure.
-    t.after(() => rm(root, { recursive: true, force: true }))
-  }
+  })
 }
