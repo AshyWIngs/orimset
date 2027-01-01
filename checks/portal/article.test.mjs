@@ -35,7 +35,7 @@ test('renderer selection requires one exact match and a fallback', () => {
 async function relay(t) {
   const state = { requests: [], offline: false }
   const server = createServer(async (req, res) => {
-    state.requests.push(req.headers)
+    state.requests.push({ headers: req.headers, url: req.url })
     if (state.offline) {
       res.writeHead(503, { 'Content-Type': 'application/json' })
       res.end('{"code":"storage_unavailable"}')
@@ -171,10 +171,15 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
     assert.doesNotMatch(updated, /Wiosna|jabłonie/)
   } else {
     await directReads(base)
+    await html(base, '/pl/articles/a%5Cb', 404)
+    assert.equal(
+      state.requests.at(-1).url,
+      '/api/v1/content/articles/a%5Cb?locale=pl',
+    )
     await readInBrowser(t, base, state)
   }
   assert.ok(state.requests.length)
-  for (const headers of state.requests) {
+  for (const { headers } of state.requests) {
     assert.equal(headers.cookie, undefined)
     assert.equal(headers.authorization, undefined)
     assert.equal(headers['x-forwarded-host'], undefined)
