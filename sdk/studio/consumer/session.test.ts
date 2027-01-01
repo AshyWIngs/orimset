@@ -156,20 +156,25 @@ async function challenge() {
   }
 }
 
-// Drop the required header after the SDK has constructed the request.
-const withoutCsrf: typeof fetch = (input, init) => {
-  const request = new Request(input, init)
-  request.headers.delete('X-CSRF-Token')
-  return localFetch(request)
+// Drop one header at a time after the SDK has constructed the request.
+const requiredWriteHeaders = ['X-CSRF-Token', 'Origin']
+
+function withoutHeader(name: string): typeof fetch {
+  return (input, init) => {
+    const request = new Request(input, init)
+    request.headers.delete(name)
+    return localFetch(request)
+  }
 }
 
 async function rejectedLogins() {
   const body = editor
-  const missing = await challenge()
-  check(
-    await login({ ...client, headers: missing, body, fetch: withoutCsrf }),
-    403,
-    'forbidden',
+  await Promise.all(
+    requiredWriteHeaders.map(async (name) => {
+      const fetch = withoutHeader(name)
+      const headers = await challenge()
+      check(await login({ ...client, headers, body, fetch }), 403, 'forbidden')
+    }),
   )
   const foreign = await challenge()
   foreign.Origin = 'https://public.localhost'
@@ -222,7 +227,12 @@ async function lifecycle(body: LoginData['body'], actions: string[]) {
     ...client,
     headers: { Cookie, Origin: baseUrl, 'X-CSRF-Token': session.csrfToken },
   }
-  check(await logout({ ...end, fetch: withoutCsrf }), 403, 'forbidden')
+  await Promise.all(
+    requiredWriteHeaders.map(async (name) => {
+      const fetch = withoutHeader(name)
+      check(await logout({ ...end, fetch }), 403, 'forbidden')
+    }),
+  )
   check(
     await logout({ ...client, headers: { ...headers, Cookie } }),
     403,

@@ -93,6 +93,11 @@ cookie values and CSRF tokens out of logs, command arguments and screenshots.
    `X-CSRF-Token`. Success (204) revokes the session and clears the cookie.
    Sessions expire after eight hours without renewal.
 
+Browsers send `Origin` automatically on same-origin POST and DELETE requests.
+In Node.js, set `Origin` explicitly to the Studio HTTPS origin, including any
+non-default port and no trailing slash. A missing or mismatched origin returns
+403 (`forbidden`).
+
 Correct malformed input on 400 (`invalid_request`). On 401 retry sign-in
 (`invalid_credentials`) or start a new session (`unauthenticated`). On 403
 (`forbidden`) check the Origin and CSRF pair. Retry after storage recovery
