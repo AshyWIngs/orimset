@@ -1,6 +1,56 @@
 # Orimset
 
-Orimset is a planned CMS with a Go API, Vue and Nuxt rendering, PostgreSQL per installation and Caddy at the edge. This repository contains quality checks and the [UI style library](ui/README.md). There is no application or deployment target yet.
+Orimset provides a read-only Content API for published translations, a generated
+TypeScript client and a [UI style library](ui/README.md).
+
+## Local Content API
+
+Install the [verification tools](#verification) and PostgreSQL **server** binaries
+(16 or 17, including `initdb`, `pg_ctl`, `psql` and `pg_dump`), curl and OpenSSL.
+Use a non-root shell on Linux or macOS. Put the matching server bin directory
+first on PATH, e.g. `export PATH="/usr/lib/postgresql/16/bin:$PATH"` on Ubuntu
+or `export PATH="$(brew --prefix postgresql@17)/bin:$PATH"` on macOS.
+
+```sh
+make setup
+make preview
+```
+
+Open the printed loopback URL ending in `/docs`. Expand **Read a published
+translation**, choose **Try it out**, enter `articles`, `wiosna`, `pl` and
+choose **Execute**. Expect a Polish title and body and an explicit null summary.
+Try `en` for the same address (404), `news` with `pl` for another collection
+or `articles/lato` with `pl` for a different model.
+
+In a second terminal set `API_URL` to the printed origin without `/docs`.
+
+```sh
+curl -i "$API_URL/api/v1/content/articles/wiosna?locale=pl"
+make sdk API_URL="$API_URL"
+```
+
+Huma generates Swagger UI and OpenAPI 3.1 from the Go operation. The renderer
+uses local assets matching its integrity hashes. The pinned generator consumes
+`/openapi.json`, writes `sdk/public/generated` and compiles the client and type
+declarations to `sdk/public/dist`. Set `baseUrl` when calling `readContent`.
+Use field keys, preserve order and skip unfamiliar types as in the
+[independent reader](sdk/consumer/public/reader.ts).
+
+Supply exactly one `locale` of two or three lowercase ASCII letters. JSON errors
+carry a stable `code`. Correct invalid requests (400, `invalid_request`).
+Treat unavailable translations as missing (404, `content_not_found`) without
+language fallback. Offer a retry for 503 (`storage_unavailable`).
+
+Stop preview with Ctrl+C. Each invocation creates a private temporary cluster
+under `/tmp`, listens on a Unix socket only, and stops and removes its own
+cluster on exit. No external database configuration is needed. The cluster
+uses local trust inside its private directory. Goose runs forward-only as
+`content_owner`. A separate fixture role loads synthetic data. The API role
+can read only the public view. This harness is for local testing.
+
+`make content` runs the database, HTTP and TypeScript integration checks in
+a fresh cluster, including interruption and recovery. It compares two generated
+clients, validates responses against the live schema and records coverage.
 
 ## Verification
 
@@ -24,11 +74,11 @@ JavaScript, TypeScript, Vue, CSS, HTML and XML. Go and SQL have separate checks.
 Sonar warnings and errors, Opengrep findings and missing or failed scans block verification.
 The Codacy CLI also uses Lizard for optional complexity profiling during rule selection.
 
-Pushes to `main` also require [SonarQube Cloud](https://sonarcloud.io/)
+Pull requests from this repository run SonarQube Cloud. Pushes to `main` also require [SonarQube Cloud](https://sonarcloud.io/)
 and [Codacy](https://app.codacy.com/gh/AshyWIngs/orimset/dashboard) results for the pushed commit.
 Configure `SONAR_PROJECT_KEY` as a repository variable and rotate the repository secret
-`SONAR_TOKEN` before expiry. Only the pinned scanner step on main receives it.
-The scanner imports Python XML and JavaScript LCOV reports from the verification job
+`SONAR_TOKEN` before expiry. Only the pinned scanner step receives it. Fork PRs skip that job.
+The scanner imports Go profiles, Python XML and JavaScript/TypeScript LCOV reports from the verification job
 for the same commit. GitHub retains this coverage artifact for one day.
 Codacy analyzes the public repository through its GitHub integration.
 
@@ -49,7 +99,7 @@ Codacy analyzes the public repository through its GitHub integration.
 - Go packages under a `public` path segment cannot depend on `admin` or `studio` packages in their own module, including transitively. In `public/` and `portal/` trees ESLint rejects direct private imports, re-exports and literal require or import calls. Check resolved aliases, shared code and public bundles when adding consumers.
 - Run [policy tests](checks/) and require at least 80% line coverage of new or changed executable code. In `checks/`, diff-cover evaluates Python and Node.js reports separately, excluding tests. It compares against the PR base, the previous push tip or locally `origin/main`. Use `make verify BASE_REF=<commit>` for another base. A diff without measurable lines gives no coverage evidence.
 
-Add coverage reports and checks for new runtimes with their first implementation. Include Go coverage, OpenAPI and SDK consumer checks, TypeScript type checking, a Nuxt build and SSR checks as those sources appear. The local checks do not establish cloud Quality Gate status.
+Go and TypeScript have separate 80% diff gates. The Go profile comes from the race-enabled API and migration binary. TypeScript coverage measures the handwritten reader. Verify the generated client through the consumer. The local checks do not establish cloud Quality Gate status.
 
 ## Source limits
 

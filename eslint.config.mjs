@@ -10,7 +10,14 @@ const message = 'Public clients must not import admin or Studio modules.'
 
 export default [
   {
-    ignores: ['**/.venv/**', '**/.nuxt/**', '**/.output/**', '**/coverage/**'],
+    ignores: [
+      'sdk/public/generated/**',
+      'sdk/public/dist/**',
+      '**/.venv/**',
+      '**/.nuxt/**',
+      '**/.output/**',
+      '**/coverage/**',
+    ],
   },
   js.configs.recommended,
   ...vue.configs['flat/essential'],

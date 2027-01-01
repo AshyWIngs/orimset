@@ -7,6 +7,7 @@
   "ignore": [
     "**/node_modules/**", "**/.venv/**", "**/.nuxt/**", "**/.output/**",
     "**/reports/**", "**/coverage/**", "**/test-results/**", "**/.git/**",
+    "**/sdk/public/generated/**", "**/sdk/public/dist/**",
     "**/package-lock.json", "**/go.sum", "**/*.gen.go", "**/*_generated.go"
   ]
 }
