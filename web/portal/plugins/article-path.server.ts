@@ -11,7 +11,7 @@ export default defineNuxtPlugin({
     const raw = context?.event.node.req.url
     if (!context || !raw) return
     const path = raw.split('?', 1)[0]
-    if (!path || !/^\/[^/]+\/articles\/[^/]+\/?$/.test(path)) return
+    if (!path?.includes('%') || !/^\/[^/\\]/.test(path)) return
     context.url = path
     app.payload.path = path
   },

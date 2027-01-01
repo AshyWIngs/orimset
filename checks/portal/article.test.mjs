@@ -171,6 +171,7 @@ test('article SSR and hydration', { timeout: 60000 }, async (t) => {
     assert.doesNotMatch(updated, /Wiosna|jabłonie/)
   } else {
     await directReads(base)
+    await html(base, '/%70l/Articles/wiosna%3Fb', 404)
     const encoded = ['a%5Cb', 'wiosna%3Fb', 'a%25b', 'a%252Fb']
     const first = state.requests.length
     await Promise.all(
