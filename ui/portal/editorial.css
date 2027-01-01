@@ -36,7 +36,7 @@
 }
 
 .om-signature > :last-child {
-  inline-size: min(26cqi, 8rem);
+  inline-size: clamp(6.25rem, 30cqi, 8rem);
 }
 
 .om-signature > :where(:last-child) img {
@@ -100,6 +100,10 @@
 }
 
 @container (width >= 32rem) {
+  .om-signature {
+    gap: var(--om-space-3);
+  }
+
   .om-signature [data-part='small'] {
     display: none;
   }
@@ -109,11 +113,11 @@
   }
 
   .om-signature > :where(:first-child) img {
-    inline-size: 3.5rem;
+    inline-size: 4rem;
   }
 
   .om-signature > :last-child {
-    inline-size: 8.5rem;
+    inline-size: 9.25rem;
   }
 
   .om-signature [data-part='ornament'] {
@@ -131,6 +135,10 @@
 
   .om-feature img {
     aspect-ratio: 1.72;
+  }
+
+  .om-feature h1 {
+    font-size: clamp(2rem, 5.55cqi, 4.25rem);
   }
 }
 

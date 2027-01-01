@@ -116,6 +116,19 @@
   color: var(--om-on-action);
 }
 
+.om-button:active:not(:disabled) {
+  box-shadow: inset 0 0 0 2px currentcolor;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .om-button {
+    transition:
+      background-color 120ms ease-out,
+      border-color 120ms ease-out,
+      color 120ms ease-out;
+  }
+}
+
 .om-field {
   display: block;
   inline-size: 100%;

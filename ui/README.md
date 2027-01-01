@@ -15,6 +15,8 @@ Load `foundation.css` and either `portal/editorial.css` for published content or
   and an optional decorative image with `data-part="ornament"`. Supply the
   accessible site name once. Wrap mark images in a span and use
   `data-part="small"` and `"large"` for optional size variants.
+  The mark and wordmark use 36 and 100–128 CSS pixels at the default
+  font size. At a container width of 32rem they use 64 and 148 pixels.
   A feature pairs copy and an image. An event
   pairs a time element containing a strong day number with a title and venue.
 - In `om-workspace`, `om-translations` groups language statuses. Each
