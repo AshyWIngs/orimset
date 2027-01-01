@@ -27,7 +27,7 @@ COMMENT ON COLUMN content.models.is_current IS
 
 CREATE TABLE content.fields (
     collection_key text REFERENCES content.collections,
-    field_key text CHECK (btrim(field_key) <> ''),
+    field_key text CHECK (length(btrim(field_key)) > 0),
     is_public boolean NOT NULL DEFAULT false,
     PRIMARY KEY (collection_key, field_key)
 );
@@ -40,7 +40,7 @@ CREATE TABLE content.model_fields (
     model_version bigint,
     field_key text,
     ordinal integer NOT NULL CHECK (ordinal > 0),
-    field_type text NOT NULL CHECK (btrim(field_type) <> ''),
+    field_type text NOT NULL CHECK (length(btrim(field_type)) > 0),
     is_required boolean NOT NULL,
     PRIMARY KEY (collection_key, model_version, field_key),
     UNIQUE (collection_key, model_version, ordinal),
@@ -53,7 +53,7 @@ COMMENT ON TABLE content.model_fields IS
 'One ordered field definition in a particular collection model.';
 
 CREATE TABLE content.records (
-    record_id text PRIMARY KEY CHECK (btrim(record_id) <> ''),
+    record_id text PRIMARY KEY CHECK (length(btrim(record_id)) > 0),
     collection_key text NOT NULL REFERENCES content.collections,
     UNIQUE (collection_key, record_id)
 );
@@ -62,7 +62,7 @@ COMMENT ON TABLE content.records IS
 'One record shared by all translations in its collection.';
 
 CREATE TABLE content.translations (
-    translation_id text PRIMARY KEY CHECK (btrim(translation_id) <> ''),
+    translation_id text PRIMARY KEY CHECK (length(btrim(translation_id)) > 0),
     collection_key text NOT NULL,
     record_id text NOT NULL,
     language_code text NOT NULL CHECK (
@@ -116,7 +116,7 @@ CREATE TABLE content.release_fields (
     field_key text,
     field_type text NOT NULL,
     is_required boolean NOT NULL,
-    field_label text NOT NULL CHECK (btrim(field_label) <> ''),
+    field_label text NOT NULL CHECK (length(btrim(field_label)) > 0),
     field_value jsonb NOT NULL,
     PRIMARY KEY (translation_id, publication_version, field_key),
     FOREIGN KEY (
@@ -135,7 +135,7 @@ CREATE TABLE content.release_fields (
         OR field_value = 'null'::jsonb
         OR (
             jsonb_typeof(field_value) = 'string'
-            AND btrim(field_value #>> '{}') <> ''
+            AND length(btrim(field_value #>> '{}')) > 0
         )
     )
 );

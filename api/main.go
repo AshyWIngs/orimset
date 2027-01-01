@@ -52,7 +52,7 @@ func serve(ctx context.Context) error {
 		<-ctx.Done()
 		_ = server.Close()
 	}()
-	fmt.Println("http://" + listener.Addr().String())
+	fmt.Println(listener.Addr().String())
 	if err = server.Serve(listener); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}

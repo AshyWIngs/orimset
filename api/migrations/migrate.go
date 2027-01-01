@@ -6,7 +6,7 @@ import (
 	"embed"
 	"errors"
 
-	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/jackc/pgx/v5/stdlib" // Register the pgx driver for Goose via database/sql.
 	"github.com/pressly/goose/v3"
 )
 

@@ -88,15 +88,17 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA content TO fixture;
 SQL
 export PGUSER=fixture
 sql -1 -f api/testdata/seed.sql
-"$scratch/api" > "$scratch/url" &
+"$scratch/api" > "$scratch/address" &
 server=$!
 for _ in {1..100}; do
-    if [[ -s $scratch/url ]]; then break; fi
+    if [[ -s $scratch/address ]]; then break; fi
     kill -0 "$server"
     sleep 0.1
 done
 export API_URL
-API_URL=$(cat "$scratch/url")
+address=$(cat "$scratch/address")
+[[ $address =~ ^127\.0\.0\.1:[0-9]+$ ]]
+API_URL="http://$address"
 curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
 echo "Swagger UI: $API_URL/docs"
 
