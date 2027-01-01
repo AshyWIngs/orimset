@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { isDeepStrictEqual } from 'node:util'
 import { Ajv2020 } from 'ajv/dist/2020.js'
-import { Agent } from 'undici'
+import { Pool } from 'undici'
 import {
   getCsrf,
   getSession,
@@ -18,24 +18,48 @@ function required(name: string, value: string | undefined) {
   return value
 }
 
-const baseUrl = required('STUDIO_URL', process.env.STUDIO_URL)
-const hostname = 'studio.localhost'
+const configured = required('STUDIO_URL', process.env.STUDIO_URL)
+const port = Number(new URL(configured).port)
+const baseUrl = `https://studio.localhost:${port}`
+if (!port || configured !== baseUrl) throw new Error('Unexpected Studio URL')
+const csrfPath = '/api/v1/studio/csrf'
+const sessionPath = '/api/v1/studio/session'
+const targets = [
+  ['GET', csrfPath],
+  ['GET', csrfPath + '?unexpected=1'],
+  ['GET', sessionPath],
+  ['POST', sessionPath],
+  ['DELETE', sessionPath],
+].map(([method, path]) => ({ method, path, url: baseUrl + path }))
+
 // Keep the real TLS host and verify its certificate even without local DNS.
-const dispatcher = new Agent({
+const dispatcher = new Pool(baseUrl, {
   connect: {
     family: 4,
     lookup(host, _, callback) {
-      if (host !== hostname) return callback(new Error('Unexpected host'), '')
-      callback(null, '127.0.0.1', 4)
+      if (host === 'studio.localhost') {
+        callback(null, '127.0.0.1', 4)
+      } else {
+        callback(new Error('Unexpected host'), '')
+      }
     },
   },
 })
-const localFetch: typeof fetch = (input, init) => {
+const localFetch: typeof fetch = async (input, init) => {
   const request = new Request(input, init)
-  if (new URL(request.url).origin !== baseUrl)
-    throw new Error('Unexpected origin')
-  const options = { dispatcher, redirect: 'error' } as const
-  return fetch(request, options)
+  const target = targets.find(
+    ({ method, url }) => request.method === method && request.url === url,
+  )
+  if (!target) throw new Error('Unexpected Studio request')
+  const options = {
+    dispatcher,
+    redirect: 'error',
+    method: target.method,
+    headers: request.headers,
+    signal: request.signal,
+    body: request.body ? await request.arrayBuffer() : undefined,
+  } as const
+  return fetch(`https://studio.localhost:${port}${target.path}`, options)
 }
 const client = { baseUrl, fetch: localFetch }
 const editor = {
@@ -49,8 +73,6 @@ const validator = new Ajv2020({
     'date-time': (value: string) => Number.isFinite(Date.parse(value)),
   },
 })
-const csrfPath = '/api/v1/studio/csrf'
-const sessionPath = '/api/v1/studio/session'
 const { '/api/v1/studio/csrf': csrf, '/api/v1/studio/session': sessionApi } =
   schema.paths
 const operations = new Map([
@@ -218,9 +240,14 @@ async function lifecycle(body: LoginData['body'], actions: string[]) {
 const scenario = process.env.SCENARIO ?? 'initial'
 await test(scenario, async (t) => {
   t.after(() => dispatcher.close())
-  const studio = new URL(baseUrl)
-  assert.ok(studio.origin === baseUrl)
-  assert.ok(studio.protocol === 'https:' && studio.hostname === hostname)
+  await assert.rejects(
+    localFetch(`https://public.localhost:${port}${sessionPath}`),
+    /Unexpected Studio request/,
+  )
+  await assert.rejects(
+    localFetch(baseUrl + csrfPath, { method: 'POST' }),
+    /Unexpected Studio request/,
+  )
   const paths = schema.paths
   assert.deepEqual(Object.keys(paths).sort(), [csrfPath, sessionPath])
   assert.deepEqual(Object.keys(csrf.get.responses), ['200', '400'])

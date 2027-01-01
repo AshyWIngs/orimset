@@ -95,10 +95,14 @@ func serve(ctx context.Context, output io.Writer) error {
 	return serveSites(ctx, sites)
 }
 
-func studioListener(path, authority string) (net.Listener, error) {
+func validAuthority(authority string) bool {
 	port, ok := strings.CutPrefix(authority, "studio.localhost:")
 	number, err := strconv.ParseUint(port, 10, 16)
-	if !ok || err != nil || number == 0 || port != strconv.FormatUint(number, 10) {
+	return ok && err == nil && number > 0 && port == strconv.FormatUint(number, 10)
+}
+
+func studioListener(path, authority string) (net.Listener, error) {
+	if !validAuthority(authority) {
 		return nil, errors.New("expected STUDIO_AUTHORITY=studio.localhost:PORT")
 	}
 	// Only the API and its same-user proxy may reach the socket, including
@@ -158,7 +162,8 @@ func serveSites(ctx context.Context, sites []site) error {
 	}
 	// Stop accepting on both listeners before waiting for either one to drain.
 	<-ctx.Done()
-	shutdown, stop := context.WithTimeout(context.Background(), 10*time.Second)
+	// Draining needs its own deadline after the listener context is canceled.
+	shutdown, stop := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer stop()
 	for _, s := range sites {
 		go func() {

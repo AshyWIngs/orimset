@@ -3,6 +3,8 @@
 # to build tools, the server, Caddy or its logs.
 set -euo pipefail
 
+readonly -a status_only=(-o /dev/null -w '%{http_code}')
+
 with_credentials() {
     STUDIO_EDITOR_PASSWORD=$(<"$scratch/editor") \
     STUDIO_PUBLISHER_PASSWORD=$(<"$scratch/publisher") "$@"
@@ -38,10 +40,11 @@ edge_request() {
 
 start_edge() {
     export CONTENT_ORIGIN="$API_URL"
-    local -x XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data-edge"
-    "$scratch/caddy" validate --config checks/Caddyfile
+    local -a proxy=(env XDG_CONFIG_HOME="$scratch/config" XDG_DATA_HOME="$scratch/data-edge"
+        "$scratch/caddy")
+    "${proxy[@]}" validate --config checks/Caddyfile
     # Access and error diagnostics may contain request headers.
-    "$scratch/caddy" run --config checks/Caddyfile >/dev/null 2>&1 &
+    "${proxy[@]}" run --config checks/Caddyfile >/dev/null 2>&1 &
     edge_pid=$!
     for _ in {1..100}; do
         kill -0 "$edge_pid"
@@ -66,18 +69,18 @@ check_hosts() {
             edge_request -f "$host/$asset" | cmp - "node_modules/swagger-ui-dist/$asset"
         done
     done
-    [[ $(edge_request -o /dev/null -w '%{http_code}' "$PUBLIC_URL/api/v1/studio/csrf") == 404 ]]
-    [[ $(edge_request -o /dev/null -w '%{http_code}' "$PUBLIC_URL/api/v1/studio/session" \
+    [[ $(edge_request "${status_only[@]}" "$PUBLIC_URL/api/v1/studio/csrf") == 404 ]]
+    [[ $(edge_request "${status_only[@]}" "$PUBLIC_URL/api/v1/studio/session" \
         -H "X-Forwarded-Host: $STUDIO_AUTHORITY") == 404 ]]
-    [[ $(edge_request -o /dev/null -w '%{http_code}' \
+    [[ $(edge_request "${status_only[@]}" \
         "$STUDIO_URL/api/v1/content/articles/wiosna?locale=pl") == 404 ]]
-    [[ $(edge_request -o /dev/null -w '%{http_code}' "$STUDIO_URL/docs" \
+    [[ $(edge_request "${status_only[@]}" "$STUDIO_URL/docs" \
         -H "Host: public.localhost:$EDGE_PORT") == 421 ]]
-    [[ $(edge_request -o /dev/null -w '%{http_code}' "$STUDIO_URL/docs" \
+    [[ $(edge_request "${status_only[@]}" "$STUDIO_URL/docs" \
         -H "Host: unknown.localhost:$EDGE_PORT") == 421 ]]
-    [[ $(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' -H "Host: $STUDIO_AUTHORITY" \
+    [[ $(curl --noproxy '*' -sS "${status_only[@]}" -H "Host: $STUDIO_AUTHORITY" \
         "$API_URL/api/v1/studio/csrf") == 421 ]]
-    [[ $(curl --noproxy '*' -sS -o /dev/null -w '%{http_code}' \
+    [[ $(curl --noproxy '*' -sS "${status_only[@]}" \
         "$API_URL/api/v1/studio/csrf") == 404 ]]
     jq -e '.paths | keys == ["/api/v1/studio/csrf","/api/v1/studio/session"]' \
         "$scratch/studio.json" >/dev/null
@@ -114,12 +117,12 @@ check_revocation() {
     sign_in editor
     cp "$scratch/cookies" "$scratch/previous"
     sign_in editor
-    [[ $(edge_request -b "$scratch/previous" -o /dev/null -w '%{http_code}' \
+    [[ $(edge_request -b "$scratch/previous" "${status_only[@]}" \
         "$STUDIO_URL/api/v1/studio/session") == 401 ]]
     session -f -o /dev/null
     sql -c "UPDATE studio.sessions SET expires_at=now()-interval '1 second'
         WHERE login_name='editor'"
-    [[ $(session -o /dev/null -w '%{http_code}') == 401 ]]
+    [[ $(session "${status_only[@]}") == 401 ]]
     sign_in publisher
     session -f | jq -e 'any(.permissions[]; .action=="publish")' >/dev/null
     sql -c "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'"
@@ -127,12 +130,12 @@ check_revocation() {
     sql -c "DELETE FROM studio.assignments WHERE login_name='publisher'"
     session -f | jq -e '.permissions == []' >/dev/null
     sql -c "DELETE FROM studio.sessions WHERE login_name='publisher'"
-    [[ $(session -o /dev/null -w '%{http_code}') == 401 ]]
+    [[ $(session "${status_only[@]}") == 401 ]]
 }
 
 check_outage() {
-    [[ $(session -o /dev/null -w '%{http_code}') == 503 ]]
+    [[ $(session "${status_only[@]}") == 503 ]]
     [[ $(session -X DELETE -H "@$scratch/token" -H "Origin: $STUDIO_URL" \
-        -o /dev/null -w '%{http_code}') == 503 ]]
+        "${status_only[@]}") == 503 ]]
     studio_consumer outage
 }

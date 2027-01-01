@@ -8,10 +8,10 @@ import (
 	"encoding/json/v2"
 	"mime"
 	"net/http"
-	"strconv"
 	"time"
 
 	"github.com/AshyWIngs/orimset/api/internal/docs"
+	"github.com/AshyWIngs/orimset/api/internal/httperror"
 	"github.com/danielgtaylor/huma/v2"
 	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -70,42 +70,13 @@ type challengeOutput struct {
 	}
 }
 
-type failure struct {
-	status int
-	Code   string `json:"code"`
-}
-
-func (e failure) GetStatus() int { return e.status }
-func (e failure) Error() string  { return e.Code }
-func (e failure) send(w http.ResponseWriter) {
-	w.Header().Set(contentType, jsonType)
-	w.WriteHeader(e.status)
-	_ = json.MarshalWrite(w, e)
-}
-
 var (
-	invalid         = failure{http.StatusBadRequest, "invalid_request"}
-	denied          = failure{http.StatusUnauthorized, "invalid_credentials"}
-	unauthenticated = failure{http.StatusUnauthorized, "unauthenticated"}
-	forbidden       = failure{http.StatusForbidden, "forbidden"}
-	unavailable     = failure{http.StatusServiceUnavailable, "storage_unavailable"}
+	invalid         = httperror.New(http.StatusBadRequest, "invalid_request")
+	denied          = httperror.New(http.StatusUnauthorized, "invalid_credentials")
+	unauthenticated = httperror.New(http.StatusUnauthorized, "unauthenticated")
+	forbidden       = httperror.New(http.StatusForbidden, "forbidden")
+	unavailable     = httperror.New(http.StatusServiceUnavailable, "storage_unavailable")
 )
-
-func responses(failures ...failure) map[string]*huma.Response {
-	result := make(map[string]*huma.Response)
-	for _, f := range failures {
-		result[strconv.Itoa(f.status)] = &huma.Response{
-			Description: http.StatusText(f.status),
-			Content: map[string]*huma.MediaType{jsonType: {Schema: &huma.Schema{
-				Type: huma.TypeObject, AdditionalProperties: false, Required: []string{"code"},
-				Properties: map[string]*huma.Schema{
-					"code": {Type: huma.TypeString, Enum: []any{f.Code}},
-				},
-			}}},
-		}
-	}
-	return result
-}
 
 type service struct {
 	db         *pgxpool.Pool
@@ -132,13 +103,13 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 	huma.Register(api, huma.Operation{
 		OperationID: "getCsrf", Method: http.MethodGet, Path: csrfPath,
 		Summary:   "Issue a single-use sign-in token and cookie valid for ten minutes",
-		Responses: responses(invalid),
+		Responses: httperror.Responses(invalid),
 	}, s.challenge)
 	huma.Register(api, huma.Operation{
 		OperationID: "login", Method: http.MethodPost, Path: sessionPath,
 		Summary:      "Sign in for eight hours and replace any presented session",
 		Description:  "Send the Studio HTTPS Origin and the token and cookie from getCsrf.",
-		Responses:    responses(invalid, denied, forbidden, unavailable),
+		Responses:    httperror.Responses(invalid, denied, forbidden, unavailable),
 		Security:     []map[string][]string{{"challenge": {}}},
 		MaxBodyBytes: 8192,
 	}, s.login)
@@ -146,13 +117,13 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 	huma.Register(api, huma.Operation{
 		OperationID: "getSession", Method: http.MethodGet, Path: sessionPath,
 		Summary:   "Read the current session and its current permissions",
-		Responses: responses(unauthenticated, unavailable), Security: auth,
+		Responses: httperror.Responses(unauthenticated, unavailable), Security: auth,
 	}, s.current)
 	huma.Register(api, huma.Operation{
 		OperationID: "logout", Method: http.MethodDelete, Path: sessionPath,
 		Summary:     "Revoke the current session",
 		Description: "Send the Studio HTTPS Origin and the token from login or getSession.",
-		Responses:   responses(unauthenticated, forbidden, unavailable), Security: auth,
+		Responses:   httperror.Responses(unauthenticated, forbidden, unavailable), Security: auth,
 		DefaultStatus: http.StatusNoContent,
 	}, s.logout)
 	docs.Register(router)
@@ -164,7 +135,7 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 			w = docs.Local{ResponseWriter: w}
 		case csrfPath:
 			if r.URL.RawQuery != "" {
-				invalid.send(w)
+				invalid.Send(w)
 				return
 			}
 		case sessionPath:
@@ -172,7 +143,7 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 			defer cancel()
 			r = r.WithContext(ctx)
 			if err := s.guard(r, authority); err != nil {
-				err.send(w)
+				err.Send(w)
 				return
 			}
 			w = &safeResponse{ResponseWriter: w}
@@ -192,7 +163,7 @@ func (w *safeResponse) WriteHeader(status int) {
 	case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusRequestEntityTooLarge,
 		http.StatusUnprocessableEntity, http.StatusRequestTimeout:
 		w.rejected = true
-		invalid.send(w.ResponseWriter)
+		invalid.Send(w.ResponseWriter)
 	default:
 		w.ResponseWriter.WriteHeader(status)
 	}
@@ -205,7 +176,7 @@ func (w *safeResponse) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
-func (s *service) guard(r *http.Request, authority string) *failure {
+func (s *service) guard(r *http.Request, authority string) *httperror.Error {
 	if len(r.CookiesNamed(sessionName)) > 1 {
 		if r.Method == http.MethodPost {
 			return &forbidden
@@ -221,14 +192,20 @@ func (s *service) guard(r *http.Request, authority string) *failure {
 		return &forbidden
 	}
 	if r.Method == http.MethodPost {
-		cookies := r.CookiesNamed(challengeName)
-		if len(cookies) != 1 || !s.challenges.consume(cookies[0].Value, header.Get(csrfHeader)) {
-			return &forbidden
-		}
-		ct, _, err := mime.ParseMediaType(header.Get(contentType))
-		if err != nil || ct != jsonType || len(header.Values(contentType)) != 1 {
-			return &invalid
-		}
+		return s.guardLogin(r)
+	}
+	return nil
+}
+
+func (s *service) guardLogin(r *http.Request) *httperror.Error {
+	header := r.Header
+	cookies := r.CookiesNamed(challengeName)
+	if len(cookies) != 1 || !s.challenges.consume(cookies[0].Value, header.Get(csrfHeader)) {
+		return &forbidden
+	}
+	ct, _, err := mime.ParseMediaType(header.Get(contentType))
+	if err != nil || ct != jsonType || len(header.Values(contentType)) != 1 {
+		return &invalid
 	}
 	return nil
 }
