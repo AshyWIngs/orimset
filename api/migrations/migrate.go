@@ -27,7 +27,7 @@ WITH runtime AS (
 ), grants AS (
     SELECT o.nspname, o.relname, a.grantee::regrole::text, a.privilege_type, a.is_grantable
     FROM objects o CROSS JOIN LATERAL aclexplode(o.relacl) a
-    WHERE a.grantee = 0 OR a.grantee IN (SELECT oid FROM runtime)
+    WHERE a.grantee <> o.relowner
 ), expected AS (
     SELECT * FROM (VALUES
         ('content', 'publications', 'content_reader', 'SELECT', false),
@@ -54,11 +54,31 @@ SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT 
             OR NOT has_database_privilege(r.oid, current_database(), 'CONNECT')
             OR has_database_privilege(r.oid, current_database(), 'CREATE,TEMP')
             OR has_database_privilege(r.oid, current_database(), 'CONNECT WITH GRANT OPTION')
-            OR EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid)
+            OR EXISTS (SELECT FROM pg_auth_members WHERE member = r.oid OR roleid = r.oid)
     )
     AND (to_regnamespace('content') IS NULL)
         = (to_regclass('public.goose_db_version') IS NULL)
     AND (to_regnamespace('content') IS NOT NULL OR to_regnamespace('studio') IS NULL)
+    -- Table row types and their arrays depend on the relation, not directly
+    -- on its namespace. Only relations and view rules are expected here.
+    AND NOT EXISTS (
+        SELECT FROM pg_depend d JOIN pg_namespace n ON n.oid = d.refobjid
+        WHERE d.refclassid = 'pg_namespace'::regclass
+            AND n.nspname IN ('public','content','studio')
+            AND d.classid NOT IN ('pg_class'::regclass,'pg_rewrite'::regclass)
+    )
+    AND NOT EXISTS (
+        SELECT FROM pg_trigger t JOIN objects o ON o.oid = t.tgrelid WHERE NOT t.tgisinternal
+    )
+    AND NOT EXISTS (SELECT FROM pg_policy p JOIN objects o ON o.oid = p.polrelid)
+    AND NOT EXISTS (
+        SELECT FROM pg_rewrite r JOIN objects o ON o.oid = r.ev_class WHERE r.rulename <> '_RETURN'
+    )
+    AND NOT EXISTS (
+        SELECT FROM pg_namespace n CROSS JOIN LATERAL aclexplode(n.nspacl) a
+        WHERE n.nspname IN ('content','studio') AND a.grantee <> n.nspowner
+            AND a.grantee NOT IN (SELECT oid FROM runtime)
+    )
     AND NOT EXISTS (
         SELECT FROM pg_namespace n CROSS JOIN runtime r
         WHERE n.nspname IN ('content','studio')
@@ -80,7 +100,7 @@ SELECT to_regnamespace('content') IS NOT NULL, to_regnamespace('studio') IS NOT 
     AND NOT EXISTS (
         SELECT FROM objects o JOIN pg_attribute a ON a.attrelid = o.oid
         CROSS JOIN LATERAL aclexplode(a.attacl) acl
-        WHERE acl.grantee = 0 OR acl.grantee IN (SELECT oid FROM runtime)
+        WHERE acl.grantee <> o.relowner
     )
     AND NOT EXISTS (
         (TABLE grants EXCEPT TABLE expected)

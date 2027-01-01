@@ -96,7 +96,7 @@ studio_consumer() {
 
 sign_in() {
     local login=$1
-    edge_request -f -c "$scratch/cookies" "$STUDIO_URL/api/v1/studio/csrf" \
+    edge_request -f -b "$scratch/cookies" -c "$scratch/cookies" "$STUDIO_URL/api/v1/studio/csrf" \
         | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
     jq -n --arg login "$login" --rawfile password "$scratch/$login" \
         '{login: $login, password: ($password | rtrimstr("\n"))}' \
@@ -110,7 +110,13 @@ session() {
 }
 
 check_revocation() {
+    touch "$scratch/cookies"
     sign_in editor
+    cp "$scratch/cookies" "$scratch/previous"
+    sign_in editor
+    [[ $(edge_request -b "$scratch/previous" -o /dev/null -w '%{http_code}' \
+        "$STUDIO_URL/api/v1/studio/session") == 401 ]]
+    session -f -o /dev/null
     sql -c "UPDATE studio.sessions SET expires_at=now()-interval '1 second'
         WHERE login_name='editor'"
     [[ $(session -o /dev/null -w '%{http_code}') == 401 ]]
@@ -122,4 +128,11 @@ check_revocation() {
     session -f | jq -e '.permissions == []' >/dev/null
     sql -c "DELETE FROM studio.sessions WHERE login_name='publisher'"
     [[ $(session -o /dev/null -w '%{http_code}') == 401 ]]
+}
+
+check_outage() {
+    [[ $(session -o /dev/null -w '%{http_code}') == 503 ]]
+    [[ $(session -X DELETE -H "@$scratch/token" -H "Origin: $STUDIO_URL" \
+        -o /dev/null -w '%{http_code}') == 503 ]]
+    studio_consumer outage
 }

@@ -102,6 +102,21 @@ drift 'ALTER TABLE content.model_fields ADD COLUMN unexpected text' \
     'ALTER TABLE content.model_fields DROP COLUMN unexpected'
 drift 'GRANT SELECT(password_digest) ON studio.accounts TO content_reader' \
     'REVOKE SELECT(password_digest) ON studio.accounts FROM content_reader'
+drift 'GRANT USAGE ON SCHEMA studio TO fixture' 'REVOKE USAGE ON SCHEMA studio FROM fixture'
+drift 'GRANT SELECT(password_digest) ON studio.accounts TO fixture' \
+    'REVOKE SELECT(password_digest) ON studio.accounts FROM fixture'
+drift 'GRANT SELECT ON studio.accounts TO fixture' 'REVOKE SELECT ON studio.accounts FROM fixture'
+drift 'GRANT studio_api TO fixture' 'REVOKE studio_api FROM fixture'
+drift "SET ROLE content_owner; CREATE TYPE studio.extra AS ENUM ('unknown')" \
+    'DROP TYPE studio.extra'
+drift "SET ROLE content_owner; CREATE FUNCTION studio.extra() RETURNS int LANGUAGE sql AS 'SELECT 1'" \
+    'DROP FUNCTION studio.extra()'
+drift 'CREATE POLICY extra ON studio.accounts USING (true)' 'DROP POLICY extra ON studio.accounts'
+drift 'CREATE TRIGGER extra BEFORE UPDATE ON studio.accounts
+    FOR EACH ROW EXECUTE FUNCTION suppress_redundant_updates_trigger()' \
+    'DROP TRIGGER extra ON studio.accounts'
+drift 'CREATE RULE extra AS ON DELETE TO studio.sessions DO INSTEAD NOTHING' \
+    'DROP RULE extra ON studio.sessions'
 drift 'GRANT UPDATE ON studio.sessions TO studio_api' \
     'REVOKE UPDATE ON studio.sessions FROM studio_api'
 drift 'REVOKE DELETE ON studio.sessions FROM studio_api' \
@@ -119,6 +134,14 @@ SQL
 export PGUSER=fixture
 sql -1 -f api/testdata/seed.sql
 if [[ $mode != preview ]]; then prepare_studio; fi
+finish_fixtures() {
+    PGUSER=postgres sql <<'SQL'
+REVOKE ALL ON ALL TABLES IN SCHEMA content, studio FROM fixture;
+REVOKE ALL ON SCHEMA content, studio FROM fixture;
+SQL
+    migrate
+}
+if [[ $mode != verify ]]; then finish_fixtures; fi
 "$scratch/api" > "$scratch/address" &
 server=$!
 for _ in {1..100}; do
@@ -200,10 +223,14 @@ UPDATE content.releases SET is_live = false WHERE translation_id = 'tr_201';
 UPDATE content.releases SET is_live = true WHERE publication_version = 8;
 SQL
 consumer switched
+sign_in editor
+session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
 pg_ctl -m fast -w stop
 consumer outage
-studio_consumer outage
+check_outage
 start_db
+finish_fixtures
+session -f -o /dev/null
 consumer switched
 kill -TERM "$edge_pid"
 wait "$edge_pid"
