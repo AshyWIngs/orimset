@@ -103,11 +103,11 @@ func TestApprovalBindsFieldsAddressAndLabels(t *testing.T) {
 	if err != nil || bytes.Equal(digest, approval) {
 		t.Fatal("changed release labels must invalidate approval")
 	}
-	var clear TranslationChange
-	if err := json.Unmarshal([]byte(`{"locale":"pl","slug":null}`), &clear); err != nil {
+	var clearSlug TranslationChange
+	if err := json.Unmarshal([]byte(`{"locale":"pl","slug":null}`), &clearSlug); err != nil {
 		t.Fatal(err)
 	}
-	if d.merge(model, clear) != nil || d.Slug != nil || d.readyDigest != nil {
+	if d.merge(model, clearSlug) != nil || d.Slug != nil || d.readyDigest != nil {
 		t.Fatal("explicit null must clear the address and approval")
 	}
 }

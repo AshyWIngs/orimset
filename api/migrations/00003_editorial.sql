@@ -211,7 +211,11 @@ CREATE TABLE studio.editorial_audit (
     CONSTRAINT command_languages CHECK (
         cardinality(languages) > 0 AND array_ndims(languages) = 1
         AND array_position(languages, null) IS null
-        AND (command_name IN ('create', 'update') OR cardinality(languages) = 1)
+        -- Only initial creation and later edits can span languages.
+        AND (
+            previous_revision = 0 OR command_name = 'update'
+            OR cardinality(languages) = 1
+        )
     ),
     CONSTRAINT command_transition CHECK (
         previous_revision >= 0 AND new_revision = previous_revision + 1

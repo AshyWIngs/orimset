@@ -75,7 +75,7 @@ reject_bad_input() {
 # replay with an obsolete revision would not exercise the waiting writer.
 race_commands() {
     local method=$1 target=$2 left=$3 right=$4 first=$5 second=$6
-    local locker a b blocked=0
+    local locker a b loser blocked=0
     local signal="$scratch/$method-release" barrier="$scratch/$method-locked"
     (
         printf "BEGIN; SELECT 1 FROM content.records WHERE record_id='%s' FOR UPDATE;\n" "$id"
@@ -117,6 +117,7 @@ race_commands() {
 
 start_editorial_portal() {
     # This opt-in pass runs separately from the portal recovery suite.
+    local port
     make portal
     env -i NODE_ENV=production NUXT_API_URL="$API_URL" NITRO_HOST=127.0.0.1 NITRO_PORT=0 \
         "$(command -v node)" web/.output/server/index.mjs > "$scratch/nuxt" &
@@ -124,8 +125,12 @@ start_editorial_portal() {
     trap 'kill "$portal_pid" 2>/dev/null || true; wait "$portal_pid" || true' EXIT
     for _ in {1..200}; do
         kill -0 "$portal_pid"
-        portal=$(sed -nE 's|.*Listening on (http://127\.0\.0\.1:[0-9]+).*|\1|p' "$scratch/nuxt")
-        if [[ -n $portal ]]; then return; fi
+        port=$(sed -nE 's|.*Listening on .*127\.0\.0\.1:([0-9]+).*|\1|p' "$scratch/nuxt")
+        if [[ $port =~ ^[1-9][0-9]{0,4}$ ]] && (( port <= 65535 )); then
+            # Both servers use the harness-validated loopback origin on distinct ports.
+            portal="${API_URL%:*}:$port"
+            return
+        fi
         sleep 0.05
     done
     echo 'Editorial SSR did not become ready' >&2
@@ -195,7 +200,9 @@ check_address_size() {
 
 editorial_checks() (
     local records="$STUDIO_URL/api/v1/studio/collections/articles/records"
-    local id record ready publish winner loser portal='' portal_pid
+    local id record ready publish winner
+    # The subshell owns the optional Nuxt process and never inherits a destination.
+    portal=''
     local first='{"modelVersion":1,"expectedRevision":1,"translations":[{"locale":"pl",
         "fields":{"body":"Dojrzewają gruszki."}}]}'
     local other='{"modelVersion":1,"expectedRevision":1,"translations":[{"locale":"pl",
