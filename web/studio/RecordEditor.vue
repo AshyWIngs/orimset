@@ -3,6 +3,7 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { Session } from '../../sdk/studio/generated'
 import { address, drafts } from './drafts'
 import { commands } from './commands'
+import RecordHeading from './RecordHeading.vue'
 import RecordPreview from './RecordPreview.vue'
 import TranslationForm from './TranslationForm.vue'
 import RecordList from './RecordList.vue'
@@ -60,7 +61,7 @@ const {
 } = commands(props, form, (id) => {
   emit('saved', id)
 })
-const { t, language, model, collectionName } = studio
+const { t, language, model } = studio
 const blocked = computed(() => busy.value || studio.busy.value)
 const disabled = computed(() => blocked.value || needsComparison.value)
 const dialog = ref<globalThis.HTMLDialogElement>()
@@ -68,9 +69,19 @@ const feedback = ref<globalThis.HTMLElement>()
 const panel = ref<globalThis.HTMLElement>()
 const publishButton = ref<globalThis.HTMLButtonElement>()
 const lookup = ref<ListPosition>({ locale: '', state: '', offset: 0 })
-const identity = computed(
-  () => source.value?.record?.translations.find((item) => item.slug)?.slug,
+const serverHeading = ref<globalThis.HTMLElement>()
+watch(
+  serverHeading,
+  (heading) => {
+    heading?.focus()
+  },
+  { flush: 'post' },
 )
+const inlineError = computed(() => {
+  const error = field.value
+  if (error?.locale !== active.value || !current.value) return false
+  return error.key === 'slug' || current.value.fields.has(error.key)
+})
 function changed(code: string) {
   return changes.value.some((item) => item.locale === code)
 }
@@ -127,30 +138,19 @@ watch([problem, success], async ([error, done]) => {
 
 <template>
   <section class="om-stack">
-    <div class="om-row">
-      <button
-        data-action="back"
-        class="om-button"
-        :disabled="blocked"
-        @click="emit('back', source?.record?.id)"
-      >
-        {{ t('admin.list.back') }}
-      </button>
-      <div>
-        <p class="om-meta">
-          {{ collectionName(collection) }}
-          <span v-if="source?.record">
-            · {{ source.record.id }} · №{{ source.record.revision }}</span
-          >
-        </p>
-        <h1 tabindex="-1">{{ identity || id || t('admin.editor.new') }}</h1>
-      </div>
-    </div>
+    <RecordHeading
+      :collection="collection"
+      :id="id"
+      :record="source?.record"
+      :initial-locale="initialLocale"
+      :blocked="blocked"
+      @back="emit('back', $event)"
+    />
     <output v-if="busy">
       {{ t('ui.loading') }}
     </output>
     <div
-      v-if="problem || success"
+      v-if="success || (problem && !inlineError)"
       ref="feedback"
       tabindex="-1"
       class="om-stack"
@@ -207,7 +207,12 @@ watch([problem, success], async ([error, done]) => {
         v-if="comparison"
         class="om-stack"
       >
-        <h2>{{ t('admin.editor.reload') }}</h2>
+        <h2
+          ref="serverHeading"
+          tabindex="-1"
+        >
+          {{ t('admin.editor.reload') }}
+        </h2>
         <RecordList
           v-if="uncertainCreate"
           v-model:position="lookup"
@@ -280,7 +285,9 @@ watch([problem, success], async ([error, done]) => {
           class="studio-live"
         >
           {{ t('admin.editor.live') }} №{{ selected.live.publicationVersion }} ·
-          {{ address(collection, selected.locale, selected.live.slug) }}
+          <code class="studio-path">{{
+            address(collection, selected.locale, selected.live.slug)
+          }}</code>
         </p>
         <template v-if="current">
           <div
@@ -311,6 +318,7 @@ watch([problem, success], async ([error, done]) => {
             </button>
           </div>
           <TranslationForm
+            :collection="collection"
             :key="active"
             v-model:slug="current.slug"
             v-model:values="current.fields"

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { globSync, openAsBlob } from 'node:fs'
 import { env } from 'node:process'
+import { request } from 'playwright'
 import { readContent } from '../../sdk/public/dist/index.js'
 import { hydrated, watchHydration } from '../portal/recovery.test.mjs'
 
@@ -10,51 +11,48 @@ export const slug = 'krakow'
 export const original = 'Spacer po Krakowie'
 export const updated = 'Kraków wieczorem'
 
-export async function isolation(browser) {
-  const context = await browser.newContext({ ignoreHTTPSErrors: true })
-  try {
-    const get = (host, path) =>
-      context.request.get(host + path, { maxRedirects: 0 })
-    const studio = await get(env.STUDIO_URL, '/')
-    assert.equal(studio.status(), 200)
-    const html = await studio.text()
-    assert.ok(
-      !/admin\.|DRAFT_|editor|publisher/.test(html),
-      'Private content before login',
-    )
-    const asset = html.match(/src="(\/_studio\/[^"]+\.js)"/)[1]
-    const invalid = [
-      '/unknown',
-      '/api/v1/content/other',
-      '/_studio/missing.js',
-      '/records/articles/new/extra',
-      asset + '.map',
-    ]
-    const hidden = ['/', '/records/articles', '/api/v1/studio/session', asset]
-    await Promise.all(
-      [
-        ...invalid.map((path) => get(env.STUDIO_URL, path)),
-        ...hidden.map((path) => get(env.PUBLIC_URL, path)),
-      ].map(async (request) => {
-        const result = await request
-        assert.equal(result.status(), 404, result.url())
-        assert.ok(!(await result.text()).includes('id="__nuxt"'), result.url())
-      }),
-    )
-    const assets = globSync('web/.output/public/**/*.{js,json,html,css}', {
-      withFileTypes: true,
-    })
-    assert.ok(assets.some((file) => file.name.endsWith('.js')))
-    await Promise.all(
-      assets.map(async (file) => {
-        assert.ok(file.isFile())
-        const blob = await openAsBlob(file.parentPath + '/' + file.name)
-        assert.ok(!privateData.test(await blob.text()), file.name)
-      }),
-    )
-  } finally {
-    await context.close()
-  }
+export async function isolation(t) {
+  const client = await request.newContext({ ignoreHTTPSErrors: true })
+  t.after(() => client.dispose())
+  const get = (host, path) => client.get(host + path, { maxRedirects: 0 })
+  const studio = await get(env.STUDIO_URL, '/')
+  assert.equal(studio.status(), 200)
+  const shell = await studio.text()
+  assert.equal(
+    /admin\.|DRAFT_|editor|publisher/.exec(shell),
+    null,
+    'Private content before login',
+  )
+  const asset = /src="(\/_studio\/[^"]+\.js)"/.exec(shell)[1]
+  const invalid = [
+    '/unknown',
+    '/api/v1/content/other',
+    '/_studio/missing.js',
+    '/records/articles/new/extra',
+    asset + '.map',
+  ]
+  const hidden = ['/', '/records/articles', '/api/v1/studio/session', asset]
+  await Promise.all(
+    [
+      ...invalid.map((path) => get(env.STUDIO_URL, path)),
+      ...hidden.map((path) => get(env.PUBLIC_URL, path)),
+    ].map(async (request) => {
+      const result = await request
+      assert.equal(result.status(), 404, result.url())
+      assert.ok(!(await result.text()).includes('id="__nuxt"'), result.url())
+    }),
+  )
+  const assets = globSync('web/.output/public/**/*.{js,json,html,css}', {
+    withFileTypes: true,
+  })
+  assert.ok(assets.some((file) => file.name.endsWith('.js')))
+  await Promise.all(
+    assets.map(async (file) => {
+      assert.ok(file.isFile())
+      const blob = await openAsBlob(file.parentPath + '/' + file.name)
+      assert.ok(!privateData.test(await blob.text()), file.name)
+    }),
+  )
 }
 
 async function published(locale, title, version) {

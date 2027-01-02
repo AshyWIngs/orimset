@@ -204,6 +204,7 @@ async function stale(editor, other, id) {
   await other.tab(pl)
   assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
   await other.click('reload')
+  await other.page.locator('h2:focus').waitFor()
   await other.page.getByText(updated, { exact: false }).first().waitFor()
   assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
   await other.click('stay')
@@ -257,9 +258,9 @@ async function rejected(editor, publisher, id, read) {
 async function errors(actor) {
   await actor.click('back')
   await actor.click('create')
-  await actor.fill('slug', 'invalid/path')
   await actor.fill('title', 'Kopia')
   await actor.save(201)
+  assert.equal(await actor.page.locator('h1').innerText(), 'Kopia')
   await actor.command('prepare', 422)
   const invalid = async (name) => {
     const control = actor.field(name)
@@ -268,6 +269,11 @@ async function errors(actor) {
       .waitFor()
     assert.ok(await control.getAttribute('aria-describedby'))
   }
+  await invalid('slug')
+  await actor.text('/pl/articles/spacer-po-parku')
+  await actor.fill('slug', 'invalid/path')
+  await actor.save()
+  await actor.command('prepare', 422)
   await invalid('slug')
   await actor.fill('slug', 'wiosna')
   await actor.save()
@@ -512,7 +518,7 @@ test(
     t.after(server.close)
     const { browser, staff, check } = await staffBrowser(t)
     const read = readers(browser, await server.ready)
-    await isolation(browser)
+    await isolation(t)
     sql(
       "INSERT INTO content.records(record_id,collection_key) VALUES ('archive/42','articles')",
     )

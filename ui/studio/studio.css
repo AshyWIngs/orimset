@@ -79,6 +79,15 @@ button.studio-brand {
   color: var(--om-success);
 }
 
+.studio-path {
+  color: var(--om-ink);
+  user-select: all;
+}
+
+.om-workspace .om-edit-bar {
+  position: static;
+}
+
 .studio-private {
   color: var(--om-warning);
 }
@@ -115,7 +124,7 @@ button.studio-brand {
   .studio-header,
   .studio-controls {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .studio-header .studio-brand {
@@ -123,8 +132,8 @@ button.studio-brand {
     text-align: start;
   }
 
-  .studio-header label,
-  .studio-controls > * {
+  .studio-header strong,
+  .studio-controls .om-button {
     grid-column: 1/-1;
   }
 
@@ -172,8 +181,25 @@ button.studio-brand {
   }
 }
 
+@container (18rem <= width < 36rem) {
+  .studio-choice .studio-value {
+    padding-inline: var(--om-space-1);
+  }
+
+  .studio-header .om-button {
+    place-self: center end;
+  }
+
+  .studio-header .studio-brand {
+    font-size: 1.125rem;
+    padding-inline: 0;
+    justify-self: start;
+  }
+}
+
 @container (width < 18rem) {
   .studio-header,
+  .studio-controls,
   .om-translations {
     grid-template-columns: minmax(0, 1fr);
   }

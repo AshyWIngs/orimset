@@ -39,18 +39,21 @@ const items = computed(() =>
       </h3>
       <p>
         {{ t('admin.editor.slug') }} ·
-        <bdi>{{
-          item.slug
-            ? address(collection, item.locale, item.slug)
-            : t('admin.list.noAddress')
-        }}</bdi>
+        <code
+          v-if="item.slug"
+          class="studio-path"
+          >{{ address(collection, item.locale, item.slug) }}</code
+        >
+        <span v-else>{{ t('admin.list.noAddress') }}</span>
       </p>
       <p
         v-if="item.live"
         class="studio-live"
       >
         {{ t('admin.editor.live') }} №{{ item.live.publicationVersion }} ·
-        {{ address(collection, item.locale, item.live.slug) }}
+        <code class="studio-path">{{
+          address(collection, item.locale, item.live.slug)
+        }}</code>
       </p>
       <p v-if="!item.fields">{{ t('admin.editor.readOnly') }}</p>
       <div
