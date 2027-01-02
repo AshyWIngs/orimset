@@ -21,7 +21,10 @@ const items = computed(() =>
       v-if="snapshot.record"
       class="om-meta"
     >
-      <bdi>{{ snapshot.record.id }}</bdi> · №{{ snapshot.record.revision }}
+      <bdi>{{ snapshot.record.id }}</bdi>
+      <template v-if="locale === undefined">
+        · №{{ snapshot.record.revision }}</template
+      >
     </p>
     <p
       v-else

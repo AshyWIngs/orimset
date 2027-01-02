@@ -154,6 +154,12 @@ async function publish(publisher, version) {
   const check = publisher.page.locator('dialog[open]')
   await check.filter({ hasText: '/pl/articles/' + slug }).waitFor()
   assert.match(await check.innerText(), /PL/)
+  const identity = check.locator('p.om-meta')
+  const id = await identity.locator('bdi').innerText()
+  assert.equal((await identity.innerText()).trim(), id)
+  if (version > 1) {
+    assert.match(await check.innerText(), /Версия на сайте №1/)
+  }
   const result = await publisher.command('confirm')
   assert.equal(result.publicationVersion, version)
   assert.equal(result.locale, pl)
