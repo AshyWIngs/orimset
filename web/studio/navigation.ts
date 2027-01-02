@@ -1,12 +1,17 @@
 import {
+  inject,
   nextTick,
   onMounted,
   onUnmounted,
   ref,
   shallowRef,
+  type InjectionKey,
   type ShallowRef,
 } from 'vue'
 import type { TranslationSummary } from '../../sdk/studio/generated'
+
+export const studioHistory: InjectionKey<{ pop?: EventListener }> =
+  Symbol('studio-history')
 
 type Route = { collection?: string; editor?: true; id?: string }
 
@@ -110,6 +115,8 @@ function guard() {
 }
 
 export function navigation() {
+  const listener = inject(studioHistory)
+  if (!listener) throw new Error('Missing Studio history')
   const route = shallowRef<Route>({})
   const position = ref(startPosition())
   const language = materialLanguage(route)
@@ -139,13 +146,12 @@ export function navigation() {
     history.replaceState(entryState(), '', path(current))
     route.value = current
   }
-  function pop(event: PopStateEvent) {
+  function pop(event: Event) {
     const target = parsePath()
     if (!writing.value && !dirty.value) {
       load(target)
       return
     }
-    // Prevent Nuxt from replacing the restored editor URL after its async guards.
     event.stopImmediatePropagation()
     // At popstate, history.state already belongs to the destination.
     const materialLocale = language.restoredLocale.value
@@ -165,11 +171,11 @@ export function navigation() {
     const { materialLocale } = entryState()
     if (route.value.id && typeof materialLocale === 'string')
       language.restoredLocale.value = materialLocale
-    window.addEventListener('popstate', pop, true)
+    listener.pop = pop
     window.addEventListener('beforeunload', beforeUnload)
   })
   onUnmounted(() => {
-    window.removeEventListener('popstate', pop, true)
+    delete listener.pop
     window.removeEventListener('beforeunload', beforeUnload)
   })
   return {
