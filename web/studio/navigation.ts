@@ -57,6 +57,11 @@ function entryState(): Record<string, unknown> {
   return { ...history.state }
 }
 
+function entryLocale(target: Route) {
+  const { materialLocale } = entryState()
+  return target.id && typeof materialLocale === 'string' ? materialLocale : ''
+}
+
 function withoutLocale() {
   const state = entryState()
   delete state.materialLocale
@@ -123,7 +128,7 @@ export function navigation() {
   const page = ref(0)
   const { dirty, writing, ask, discardDialog, discard, clear } = guard()
   function load(target: Route) {
-    language.restoredLocale.value = ''
+    language.restoredLocale.value = entryLocale(target)
     if (route.value.collection !== target.collection)
       position.value = startPosition()
     route.value = target
@@ -147,12 +152,13 @@ export function navigation() {
     route.value = current
   }
   function pop(event: Event) {
+    // Studio owns these entries. Nuxt's second navigation would erase their state.
+    event.stopImmediatePropagation()
     const target = parsePath()
     if (!writing.value && !dirty.value) {
       load(target)
       return
     }
-    event.stopImmediatePropagation()
     // At popstate, history.state already belongs to the destination.
     const materialLocale = language.restoredLocale.value
     const state = route.value.id && materialLocale ? { materialLocale } : null
@@ -168,9 +174,7 @@ export function navigation() {
   onMounted(() => {
     history.scrollRestoration = 'manual'
     route.value = parsePath()
-    const { materialLocale } = entryState()
-    if (route.value.id && typeof materialLocale === 'string')
-      language.restoredLocale.value = materialLocale
+    language.restoredLocale.value = entryLocale(route.value)
     listener.pop = pop
     window.addEventListener('beforeunload', beforeUnload)
   })
