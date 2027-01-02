@@ -5,11 +5,9 @@ import (
 	"net/http"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/AshyWIngs/orimset/api/internal/httperror"
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humago"
 )
 
 type messagesInput struct {
@@ -45,26 +43,23 @@ func (s *service) registerMessages(api huma.API) {
 }
 
 func (s *service) messageGuard(workspace bool) func(huma.Context, func(huma.Context)) {
-	return func(c huma.Context, next func(huma.Context)) {
-		r, w := humago.Unwrap(c)
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
+	return guarded(func(ctx context.Context, r *http.Request, op *huma.Operation) (
+		context.Context, *httperror.Error,
+	) {
 		keys := loginKeys
 		if workspace {
 			_, data, failure := s.requireSession(ctx, r)
 			if failure != nil {
-				failure.Send(w)
-				return
+				return nil, failure
 			}
 			keys = workspaceKeys(data.Permissions)
 		}
 		// Exactly one parameter, including no empty segments ignored by ParseQuery.
-		if strings.Contains(r.URL.RawQuery, "&") || checkParameters(r, c.Operation()) != nil {
-			invalid.Send(w)
-			return
+		if strings.Contains(r.URL.RawQuery, "&") || checkParameters(r, op) != nil {
+			return nil, &invalid
 		}
-		next(huma.WithContext(c, context.WithValue(ctx, messageKeysContext{}, keys)))
-	}
+		return context.WithValue(ctx, messageKeysContext{}, keys), nil
+	})
 }
 
 func (s *service) messages(ctx context.Context, in *messagesInput) (*messagesOutput, error) {

@@ -188,6 +188,25 @@ func (w *safeResponse) Write(data []byte) (int, error) {
 	return w.ResponseWriter.Write(data)
 }
 
+type requestCheck func(context.Context, *http.Request, *huma.Operation) (
+	context.Context, *httperror.Error,
+)
+
+// Keep authorization, input validation and the handler under one deadline.
+func guarded(check requestCheck) func(huma.Context, func(huma.Context)) {
+	return func(c huma.Context, next func(huma.Context)) {
+		r, w := humago.Unwrap(c)
+		ctx, cancel := context.WithTimeout(c.Context(), 5*time.Second)
+		defer cancel()
+		authorized, failure := check(ctx, r, c.Operation())
+		if failure != nil {
+			failure.Send(w)
+			return
+		}
+		next(huma.WithContext(c, authorized))
+	}
+}
+
 func (s *service) requireSession(ctx context.Context, r *http.Request) (
 	string, Session, *httperror.Error,
 ) {

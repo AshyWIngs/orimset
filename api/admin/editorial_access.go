@@ -8,12 +8,10 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/AshyWIngs/orimset/api/internal/httperror"
 	"github.com/danielgtaylor/huma/v2"
-	"github.com/danielgtaylor/huma/v2/adapters/humago"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -26,17 +24,15 @@ type staffAccess struct {
 type accessKey struct{}
 
 func (s *service) editorialGuard(authority string) func(huma.Context, func(huma.Context)) {
-	return func(c huma.Context, next func(huma.Context)) {
-		r, w := humago.Unwrap(c)
-		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-		defer cancel()
-		user, failure := s.authorize(ctx, r, authority, c.Operation())
+	return guarded(func(ctx context.Context, r *http.Request, op *huma.Operation) (
+		context.Context, *httperror.Error,
+	) {
+		user, failure := s.authorize(ctx, r, authority, op)
 		if failure != nil {
-			failure.Send(w)
-			return
+			return nil, failure
 		}
-		next(huma.WithContext(c, context.WithValue(ctx, accessKey{}, user)))
-	}
+		return context.WithValue(ctx, accessKey{}, user), nil
+	})
 }
 
 // Check the session before Huma reads any body or reports input errors.
