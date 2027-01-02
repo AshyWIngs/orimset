@@ -1,7 +1,8 @@
 # Orimset
 
 Orimset provides a read-only Content API for published translations, a separate
-Studio API for staff sessions and publishing, generated TypeScript clients, a Nuxt article reader and
+Studio workspace and API for staff sessions and publishing, generated TypeScript clients,
+a Nuxt article reader and
 a [UI style library](ui/README.md).
 
 ## Local Content API
@@ -71,12 +72,29 @@ No system trust or DNS changes are required for the commands below.
 | Address | Routes |
 | --- | --- |
 | `public.localhost` | Published content under `/api/v1/content/` |
-| `studio.localhost` | Staff access under `/api/v1/studio/` |
+| `studio.localhost` | Workspace at `/`, staff API under `/api/v1/studio/` |
 
 Each host serves its own Huma contract at `/openapi.json` and Swagger UI at
 `/docs`. Caddy listens on IPv4 loopback and forwards Studio requests to a
 private Unix socket. The direct Content API URL still works for `make sdk`.
 `make preview` runs without Caddy or Studio credentials.
+
+### Studio workspace
+
+The preview generates both clients and builds the client-only Nuxt profile.
+Caddy serves the application at the Studio origin and forwards API requests
+to Go on a separate socket. Lists use `/records/<collection>`. Create with
+`/new` or reopen an existing record with `/edit/<pathId-or-id>` under the list.
+The browser keeps edits in memory. Saving a draft writes all edited languages
+together. Readiness and publication apply to the selected translation only.
+
+The generated Studio client reads sign-in and workspace messages over HTTPS.
+The server selects workspace messages using the current session and grants.
+`make studio-ui` runs the same application against a disposable database with
+isolated Chromium contexts. The test certificate is accepted only in those
+local contexts.
+
+### Studio SDK
 
 Set `EDGE_PORT` to the printed HTTPS port and `EDGE_CERT` to the certificate path.
 
@@ -299,6 +317,11 @@ Codacy analyzes the public repository through its GitHub integration.
 - [jscpd](.jscpd.json) allows zero duplication for matches of at least 10 lines and 80 tokens.
 - Go packages under a `public` path segment cannot depend on `admin` or `studio` packages in their own module, including transitively. In `public/` and `portal/` trees ESLint rejects direct private imports, re-exports and literal require or import calls. Check resolved aliases, shared code and public bundles when adding consumers.
 - Run [policy tests](checks/) and require at least 80% line coverage of new or changed executable code. In `checks/`, diff-cover evaluates Python and Node.js reports separately, excluding tests. It compares against the PR base, the previous push tip or locally `origin/main`. Use `make verify BASE_REF=<commit>` for another base. A diff without measurable lines gives no coverage evidence.
+
+Studio has its own 80% diff gate. Browser coverage is mapped to TypeScript and
+Vue sources in `coverage/studio/lcov.info`. Missing files fail verification.
+The Studio profile uses `web/studio/.nuxt`, `web/studio/.output` and `/_studio/`.
+The portal retains its own SSR build and assets.
 
 Go and TypeScript have separate 80% diff gates. The Go profile comes from the race-enabled API and migration binary. TypeScript coverage measures the handwritten reader. A separate portal gate maps
 server execution to Vue and TypeScript sources. With the disposable API running,

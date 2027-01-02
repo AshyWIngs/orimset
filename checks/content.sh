@@ -41,6 +41,7 @@ echo "PostgreSQL tools: $pg_release in $pg_bin"
 scratch=$(mktemp -d /tmp/orimset-pg.XXXXXXXX)
 server=
 edge_pid=
+ui_pid=
 portal_pid=
 browser_pid=
 recovery="$scratch/recovery"
@@ -112,7 +113,7 @@ cleanup() {
     if [[ -n $portal_pid || -n $browser_pid ]]; then
         stop_portal || stopped=0
     fi
-    for pid in "$edge_pid" "$server"; do
+    for pid in "$ui_pid" "$edge_pid" "$server"; do
         [[ -n $pid ]] || continue
         kill -TERM "$pid" 2>/dev/null || true
         if ! wait_for_exit "$pid" 5; then
@@ -296,6 +297,8 @@ curl -fsS "$API_URL/openapi.json" > "$scratch/schema.json"
 echo "Swagger UI: $API_URL/docs"
 
 if [[ $mode != preview ]]; then
+    export STUDIO_UI=0
+    if [[ $mode == studio || $mode == ui ]]; then export STUDIO_UI=1; fi
     # start_edge also waits for readiness. Once it has a PID, allow immediate exit.
     trap 'if [[ -n $edge_pid ]]; then exit 130; fi; interrupted=1' INT TERM
     start_edge
@@ -303,7 +306,14 @@ if [[ $mode != preview ]]; then
     echo "Public: $PUBLIC_URL/docs"
     echo "Studio: $STUDIO_URL/docs"
 fi
-if [[ $mode == studio ]]; then
+if [[ $mode == studio || $mode == ui ]]; then
+    source checks/studio-ui/launch.sh
+    start_workspace
+    if [[ $mode == ui ]]; then
+        check_workspace
+        exit
+    fi
+    echo "Studio workspace: $STUDIO_URL/"
     echo "Certificate: $EDGE_CERT"
     echo "Private fixture directory: $scratch"
 fi
@@ -468,7 +478,10 @@ portal_checkpoint outage
 start_db
 finish_fixtures
 editor_token | cmp -s "$scratch/token" -
+expect_messages login ru L -b "$scratch/cookies"
+workspace SAE
 echo 'Studio editor session retained after PostgreSQL restart'
+echo 'Studio login and editor catalogs matched after restart'
 consumer switched
 finish_portal
 kill -TERM "$edge_pid"

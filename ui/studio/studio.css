@@ -1,0 +1,222 @@
+@import url('./editor.css');
+
+.studio-header {
+  border-block-end: 1px solid var(--om-line);
+  padding-block-end: var(--om-space-4);
+}
+
+.studio-header,
+.studio-controls {
+  align-items: end;
+}
+
+.studio-brand {
+  margin-inline-end: auto;
+  font-size: 1.25rem;
+  align-self: center;
+}
+
+button.studio-brand {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.studio-between {
+  justify-content: space-between;
+}
+
+.studio-panel,
+.om-workspace dialog {
+  padding: var(--om-space-6);
+  background: var(--om-panel);
+  color: var(--om-ink);
+  border: 1px solid var(--om-line);
+  border-radius: var(--om-radius);
+}
+
+.studio-login {
+  margin: 4vh auto;
+  inline-size: min(100%, 27rem);
+}
+
+.om-workspace h1 {
+  font-size: clamp(1.5rem, 4vw, 2rem);
+}
+
+.om-workspace h2 {
+  font-size: 1.25rem;
+}
+
+.om-workspace dialog {
+  inline-size: min(42rem, 100% - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+}
+
+.om-workspace dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.studio-row-info {
+  flex: 1 1 22rem;
+}
+
+.om-workspace .om-status {
+  cursor: pointer;
+  text-align: start;
+  font-size: 0.9375rem;
+  min-block-size: var(--om-target);
+  flex-direction: column;
+  align-items: start;
+}
+
+.om-workspace .om-status:not([aria-current='true']) {
+  border-color: var(--om-control);
+}
+
+.studio-live {
+  color: var(--om-success);
+}
+
+.studio-path {
+  color: var(--om-ink);
+  user-select: all;
+}
+
+.om-workspace .om-edit-bar {
+  position: static;
+}
+
+.studio-private {
+  color: var(--om-warning);
+}
+
+.studio-preview {
+  white-space: pre-wrap;
+}
+
+.studio-sr {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+
+@container (width < 36rem) {
+  .studio-panel,
+  .om-workspace dialog {
+    padding: var(--om-space-3);
+  }
+}
+
+.studio-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-value {
+  display: none;
+}
+
+@container (width < 36rem) {
+  .studio-header,
+  .studio-controls {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .studio-header .studio-brand {
+    justify-content: start;
+    text-align: start;
+  }
+
+  .studio-header strong,
+  .studio-controls .om-button {
+    grid-column: 1/-1;
+  }
+
+  .studio-controls .om-button {
+    justify-self: start;
+  }
+
+  /* Native selects cannot wrap. Keep the native control as the entire target. */
+  .studio-choice > * {
+    grid-area: 1/1;
+  }
+
+  .studio-choice select {
+    opacity: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
+
+  .studio-value {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--om-space-2);
+    font-weight: 400;
+  }
+
+  .studio-value::after {
+    content: '';
+    flex: none;
+    inline-size: 0.4em;
+    block-size: 0.4em;
+    border-inline-end: 2px solid;
+    border-block-end: 2px solid;
+    transform: translateY(-0.1em) rotate(45deg);
+  }
+
+  .studio-choice select:focus-visible + .studio-value {
+    outline: 3px solid var(--om-focus);
+    outline-offset: 3px;
+  }
+
+  .studio-choice select:disabled + .studio-value {
+    color: var(--om-muted);
+    background: var(--om-paper);
+  }
+}
+
+@container (18rem <= width < 36rem) {
+  .studio-choice .studio-value {
+    padding-inline: var(--om-space-1);
+  }
+
+  .studio-header .om-button {
+    place-self: center end;
+  }
+
+  .studio-header .studio-brand {
+    font-size: 1.125rem;
+    padding-inline: 0;
+    justify-self: start;
+  }
+}
+
+@container (width < 18rem) {
+  .om-workspace h1 {
+    font-size: 1.25rem;
+  }
+
+  .studio-header,
+  .studio-controls,
+  .om-translations {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .om-workspace
+    :is(.om-button, .om-field, .om-edit-bar, .studio-panel, dialog) {
+    padding-inline: var(--om-space-1);
+  }
+}
+
+fieldset.om-translations {
+  min-inline-size: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+}

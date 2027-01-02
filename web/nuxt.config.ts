@@ -3,6 +3,8 @@ import { defineNuxtConfig } from 'nuxt/config'
 // Reject ambiguous registrations before building either renderer bundle.
 import './portal/manifest.ts'
 
+const studio = process.env.STUDIO_BUILD === '1'
+const directory = studio ? 'studio' : 'portal'
 const styles = new URL('../ui/', import.meta.url)
 
 // Nuxt 4.7 supplies this legacy input for both client and server builds.
@@ -15,10 +17,24 @@ function takeNuxtCssSourcemap(css?: { devSourcemap?: boolean }) {
 
 export default defineNuxtConfig({
   compatibilityDate: '2026-12-01',
-  srcDir: 'portal/',
-  serverDir: 'portal/server/',
-  runtimeConfig: { apiUrl: '' },
-  sourcemap: { server: process.env.PORTAL_COVERAGE === '1', client: false },
+  srcDir: `${directory}/`,
+  serverDir: `${directory}/server/`,
+  ...(studio
+    ? {
+        ssr: false,
+        pages: false,
+        buildDir: 'studio/.nuxt',
+        nitro: {
+          output: {
+            dir: fileURLToPath(new URL('./studio/.output', import.meta.url)),
+          },
+        },
+      }
+    : { runtimeConfig: { apiUrl: '' } }),
+  sourcemap: {
+    server: !studio && process.env.PORTAL_COVERAGE === '1',
+    client: studio && process.env.STUDIO_COVERAGE === '1' ? 'hidden' : false,
+  },
   devtools: { enabled: false },
   vite: {
     plugins: [
@@ -37,7 +53,12 @@ export default defineNuxtConfig({
   },
   css: [
     fileURLToPath(new URL('foundation.css', styles)),
-    fileURLToPath(new URL('portal/editorial.css', styles)),
+    fileURLToPath(
+      new URL(studio ? 'studio/studio.css' : 'portal/editorial.css', styles),
+    ),
   ],
-  app: { head: { bodyAttrs: { class: 'om-surface' } } },
+  app: {
+    buildAssetsDir: studio ? '/_studio/' : '/_nuxt/',
+    head: { bodyAttrs: { class: 'om-surface' } },
+  },
 })

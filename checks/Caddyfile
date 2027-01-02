@@ -32,5 +32,24 @@ https://:{$EDGE_PORT} {
 		reverse_proxy unix/{$STUDIO_SOCKET}
 	}
 
+	@workspace {
+		expression `{http.request.hostport} == "studio.localhost:{$EDGE_PORT}" && "{$STUDIO_UI}" == "1"`
+		method GET HEAD
+		path_regexp ^/(_studio/[a-zA-Z0-9_./-]+[.](js|css|json)|records/[^/]+(/new|/edit/~?[a-zA-Z0-9_-]+)?)?$
+	}
+	handle @workspace {
+		reverse_proxy unix/{$STUDIO_SOCKET}.ui {
+			header_up -Cookie
+			header_up -Authorization
+			@missing status 404
+			handle_response @missing {
+				respond 404
+			}
+			header_down Cache-Control no-store
+			header_down X-Content-Type-Options nosniff
+			header_down Referrer-Policy no-referrer
+		}
+	}
+
 	respond 404
 }
