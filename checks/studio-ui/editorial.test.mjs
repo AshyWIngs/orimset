@@ -123,7 +123,7 @@ async function create(editor) {
   await editor.text('Zapisz szkic')
   await editor.language('ru')
   assert.equal(await editor.field('body').inputValue(), body)
-  const id = await editor.save(201)
+  const id = await saveAndRestore(editor)
   assert.equal(audit(), '1')
   assert.equal(
     sql('SELECT cardinality(languages) FROM studio.editorial_audit'),
@@ -376,6 +376,8 @@ async function disabled(actor, id, first, second) {
   await actor.click('discard')
   await actor.tab(en)
   await actor.text('Перевод доступен только для чтения.')
+  await actor.visit()
+  await actor.text('Перевод доступен только для чтения.')
   await actor.tab(pl)
   assert.equal(await actor.field('title').inputValue(), updated)
   await actor.fill('summary', 'Zapis tylko po polsku ' + first)
@@ -560,3 +562,22 @@ test(
     await check()
   },
 )
+
+async function saveAndRestore(editor) {
+  await editor.tab(en)
+  const id = await editor.save(201)
+  await editor.visit()
+  await editor.field('title').waitFor()
+  assert.equal(await editor.field('title').inputValue(), english)
+  const bar = editor.page.locator('footer')
+  assert.match(await bar.innerText(), /EN/)
+  assert.match(await bar.innerText(), /Сохранятся все изменённые переводы/)
+  await editor.tab(pl)
+  assert.match(await bar.innerText(), /PL/)
+  assert.equal(await editor.field('internal_key').inputValue(), privateNote)
+  await editor.tab(en)
+  await editor.visit()
+  await editor.field('title').waitFor()
+  assert.equal(await editor.field('title').inputValue(), english)
+  return id
+}

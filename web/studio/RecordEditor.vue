@@ -13,14 +13,16 @@ const props = defineProps<{
   id?: string
   actor: Session
   initialLocale: string
+  restoredLocale: string
 }>()
 const emit = defineEmits<{
   back: [id?: string]
   dirty: [value: boolean]
   writing: [value: boolean]
   saved: [id: string]
+  materialLocale: [code: string]
 }>()
-const form = drafts(props.initialLocale)
+const form = drafts(props.initialLocale, props.restoredLocale)
 const { source, active, selected, current, dirty, locales, translation } = form
 const actions = commands(props, form, (id) => {
   emit('saved', id)
@@ -84,6 +86,10 @@ function cancel() {
   review.value = undefined
 }
 
+watch([active, source, () => props.id], ([code, snapshot, id]) => {
+  if (id && snapshot && locales.value.includes(code))
+    emit('materialLocale', code)
+})
 watch(
   dirty,
   (value) => {
@@ -151,7 +157,7 @@ watch([problem, success], async ([error, done]) => {
       >
         {{ t(success) }}
         <span v-if="released">
-          · {{ language(released.locale) }} · №{{
+          {{ language(released.locale) }} · №{{
             released.publicationVersion
           }}</span
         >
@@ -300,7 +306,14 @@ watch([problem, success], async ([error, done]) => {
         </template>
       </section>
       <footer class="om-edit-bar">
-        <p>{{ t('admin.editor.scope') }}</p>
+        <p>
+          <strong
+            >{{ t('admin.editor.language') }} ·
+            {{ active.toUpperCase() }}</strong
+          >
+          <br />
+          <span>{{ t('admin.editor.scope') }}</span>
+        </p>
         <button
           class="om-button"
           data-action="save"

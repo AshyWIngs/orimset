@@ -54,12 +54,9 @@ const heading = computed(() => {
     <div>
       <p class="om-meta">
         {{ collectionName(collection) }}
-        <template v-if="record">
-          <span v-if="heading !== record.id">
-            · <bdi>{{ record.id }}</bdi></span
-          >
-          · №{{ record.revision }}
-        </template>
+        <span v-if="record && heading !== record.id">
+          · <bdi>{{ record.id }}</bdi>
+        </span>
       </p>
       <h1
         tabindex="-1"

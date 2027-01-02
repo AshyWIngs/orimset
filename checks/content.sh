@@ -478,7 +478,7 @@ portal_checkpoint outage
 start_db
 finish_fixtures
 editor_token | cmp -s "$scratch/token" -
-expect_messages login ru L
+expect_messages login ru L -b "$scratch/cookies"
 workspace SAE
 echo 'Studio editor session retained after PostgreSQL restart'
 echo 'Studio login and editor catalogs matched after restart'

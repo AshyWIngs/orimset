@@ -1,4 +1,11 @@
-import { nextTick, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import {
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  type ShallowRef,
+} from 'vue'
 import type { TranslationSummary } from '../../sdk/studio/generated'
 
 type Route = { collection?: string; editor?: true; id?: string }
@@ -41,6 +48,31 @@ function startPosition(): ListPosition {
   return { locale: '', state: '', offset: 0 }
 }
 
+function entryState(): Record<string, unknown> {
+  return { ...history.state }
+}
+
+function withoutLocale() {
+  const state = entryState()
+  delete state.materialLocale
+  return state
+}
+
+function materialLanguage(route: ShallowRef<Route>) {
+  const restoredLocale = ref('')
+  function forgetLocale() {
+    restoredLocale.value = ''
+    history.replaceState(withoutLocale(), '')
+  }
+  function rememberLocale(materialLocale: string) {
+    if (!route.value.id) return
+    const state = entryState()
+    if (state.materialLocale !== materialLocale)
+      history.replaceState({ ...state, materialLocale }, '')
+  }
+  return { restoredLocale, forgetLocale, rememberLocale }
+}
+
 function focusPage() {
   void nextTick(() => {
     window.scrollTo(0, 0)
@@ -79,9 +111,11 @@ function guard() {
 export function navigation() {
   const route = shallowRef<Route>({})
   const position = ref(startPosition())
+  const language = materialLanguage(route)
   const page = ref(0)
   const { dirty, writing, ask, discardDialog, discard, clear } = guard()
   function load(target: Route) {
+    language.restoredLocale.value = ''
     if (route.value.collection !== target.collection)
       position.value = startPosition()
     route.value = target
@@ -96,12 +130,12 @@ export function navigation() {
     })
   }
   function reset() {
-    history.replaceState(null, '', '/')
+    history.replaceState(withoutLocale(), '', '/')
     load({})
   }
   function saved(id: string) {
     const current = { ...route.value, id }
-    history.replaceState(null, '', path(current))
+    history.replaceState(entryState(), '', path(current))
     route.value = current
   }
   function pop() {
@@ -122,6 +156,9 @@ export function navigation() {
   onMounted(() => {
     history.scrollRestoration = 'manual'
     route.value = parsePath()
+    const { materialLocale } = entryState()
+    if (route.value.id && typeof materialLocale === 'string')
+      language.restoredLocale.value = materialLocale
     window.addEventListener('popstate', pop)
     window.addEventListener('beforeunload', beforeUnload)
   })
@@ -132,6 +169,7 @@ export function navigation() {
   return {
     route,
     position,
+    ...language,
     page,
     dirty,
     writing,

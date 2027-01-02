@@ -11,6 +11,9 @@ defineOptions({ name: 'StudioApp' })
 const {
   route,
   position,
+  restoredLocale,
+  forgetLocale,
+  rememberLocale,
   page,
   dirty,
   writing,
@@ -64,6 +67,7 @@ function back(id?: string) {
 }
 
 function submit() {
+  forgetLocale()
   void signIn({ login: username.value, password: password.value })
   password.value = ''
 }
@@ -150,7 +154,9 @@ function submit() {
           :collection="collection"
           :id="route.id"
           :initial-locale="position.locale"
+          :restored-locale="restoredLocale"
           :actor="user"
+          @material-locale="rememberLocale"
           @dirty="dirty = $event"
           @writing="writing = $event"
           @saved="saved"

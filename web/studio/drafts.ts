@@ -60,7 +60,7 @@ function editable(model: Model, locale: string) {
   )
 }
 
-export function drafts(initialLocale: string) {
+export function drafts(initialLocale: string, restoredLocale = '') {
   const source = shallowRef<Snapshot>()
   const forms = reactive(new Map<string, Draft>())
   const active = ref(initialLocale)
@@ -109,6 +109,7 @@ export function drafts(initialLocale: string) {
     forms.set(locale, { slug: original?.slug ?? '', fields, initial })
   }
   function replace(snapshot: Snapshot) {
+    const preferred = source.value ? active.value : restoredLocale
     source.value = snapshot
     forms.clear()
     const translations = snapshot.record?.translations ?? []
@@ -120,6 +121,7 @@ export function drafts(initialLocale: string) {
     }
     for (const item of translations) add(item.locale)
     if (!translations.length) add(active.value)
+    if (preferred && locales.value.includes(preferred)) select(preferred)
   }
   return {
     source,
