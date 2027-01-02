@@ -32,6 +32,9 @@ const slugPath = computed(() => {
   if (
     invalid.value === 'slug' ||
     !value.trim() ||
+    value === '.' ||
+    value === '..' ||
+    value.includes('\0') ||
     value.includes('/') ||
     !value.isWellFormed()
   ) {

@@ -65,6 +65,17 @@ async function pagination(actor) {
   await actor.page.locator('article[data-id="archive/42"]').waitFor()
 }
 
+async function addressPreview(editor) {
+  await editor.fill('slug', '.')
+  await editor.text('/pl/articles/spacer-po-parku')
+  await editor.fill('slug', '..')
+  await editor.text('/pl/articles/spacer-po-parku')
+  await editor.fill('slug', '%2e')
+  await editor.text('/pl/articles/%252e')
+  await editor.fill('slug', 'Spacer nad Wartą')
+  await editor.text('/pl/articles/Spacer%20nad%20Wart%C4%85')
+}
+
 async function create(editor) {
   await editor.click('create')
   await editor.tab(en)
@@ -79,8 +90,7 @@ async function create(editor) {
   await editor.click('discard')
   await editor.click('create')
   assert.equal(await editor.field('slug').inputValue(), '')
-  await editor.fill('slug', 'Spacer nad Wartą')
-  await editor.text('/pl/articles/Spacer%20nad%20Wart%C4%85')
+  await addressPreview(editor)
   await editor.fill('slug', slug)
   await editor.fill('title', original)
   await editor.fill('body', body)
