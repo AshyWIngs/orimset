@@ -283,6 +283,14 @@ function refresh(auth: Access, { revoke, signedOut }: AccessScope) {
     }
     const actor = session ?? (await read(getSession()))
     if (!current()) return
+    await updateWorkspace(actor, next, message, current)
+  }
+  async function updateWorkspace(
+    actor: Session,
+    next: Locale,
+    message: string,
+    current: () => boolean,
+  ) {
     const changed = revoke(actor)
     const collection = auth.labels.value
     const [login, messages, model] = await readTogether([

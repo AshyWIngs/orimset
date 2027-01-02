@@ -197,7 +197,7 @@ type Queries = ReturnType<typeof queries>
 function lookup(context: Context, state: State, query: Queries) {
   const comparison = shallowRef<Snapshot>()
   const candidate = shallowRef<Snapshot>()
-  const readError = ref('')
+  const readError = shallowRef<{ key: string; displayId?: string }>()
   const lookupReady = ref(false)
   const uncertainCreate = computed(
     () => state.problem.value === 'unknown' && !context.id,
@@ -209,22 +209,21 @@ function lookup(context: Context, state: State, query: Queries) {
   let sequence = 0
   function reset() {
     comparison.value = undefined
-    readError.value = ''
     setAvailable(false)
   }
   function setAvailable(loaded: boolean) {
     lookupReady.value = loaded
     candidate.value = undefined
-    readError.value = ''
+    readError.value = undefined
     sequence++
     state.busy.value = false
   }
   watch(state.studio.locale, reset)
-  async function inspect(id?: string) {
+  async function inspect(id?: string, displayId?: string) {
     if (state.studio.busy.value) return
     const ticket = ++sequence
     state.busy.value = true
-    readError.value = ''
+    readError.value = undefined
     candidate.value = undefined
     try {
       const snapshot = await query.fetchSnapshot(id)
@@ -233,9 +232,13 @@ function lookup(context: Context, state: State, query: Queries) {
       else comparison.value = snapshot
     } catch (error) {
       if (ticket !== sequence || !state.active()) return
-      if (!state.studio.denied(error, context.actor))
-        readError.value =
-          statusOf(error) === 404 ? 'admin.editor.missing' : 'ui.unavailable'
+      if (!state.studio.denied(error, context.actor)) {
+        readError.value = {
+          displayId,
+          key:
+            statusOf(error) === 404 ? 'admin.editor.missing' : 'ui.unavailable',
+        }
+      }
     } finally {
       if (ticket === sequence) state.busy.value = false
     }

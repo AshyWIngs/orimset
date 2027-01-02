@@ -190,7 +190,7 @@ watch([problem, success], async ([error, done]) => {
           role="alert"
           class="om-error"
         >
-          {{ t(readError) }}
+          {{ t(readError.key) }}
         </p>
       </div>
       <RecordComparison

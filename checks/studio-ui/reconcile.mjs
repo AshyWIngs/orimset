@@ -123,6 +123,7 @@ async function inspectChoices(actor) {
     await result
       .filter({ hasText: status === 404 ? missing : unavailable })
       .waitFor()
+    assert.match(await result.innerText(), /archive\/42/)
     assert.equal(await actor.action('accept').count(), 0)
     assert.equal(await page.locator('.studio-preview').count(), 0)
     assert.equal(await actor.field('title').inputValue(), title)
@@ -168,7 +169,7 @@ async function lostResponse(actor) {
   sql('GRANT SELECT ON content.records TO studio_api')
   await actor.click('retry')
   await inspectChoices(actor)
-  const [id] = audit()[before]
+  const [id] = audit().at(before)
   assert.ok(page.url().endsWith('/edit/' + id))
   await amend(actor, id, before)
 }

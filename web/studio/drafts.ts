@@ -28,7 +28,7 @@ export function compatible(model: Model, next: Model) {
     model.locales.every((code) => next.locales.includes(code)) &&
     model.fields.length === next.fields.length &&
     model.fields.every((field, index) => {
-      const other = next.fields[index]
+      const other = next.fields.at(index)
       return (
         field.key === other?.key &&
         field.type === other.type &&

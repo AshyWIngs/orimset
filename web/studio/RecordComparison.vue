@@ -44,7 +44,9 @@ function reveal(target?: globalThis.HTMLElement) {
   target?.focus({ preventScroll: true })
   target?.scrollIntoView({ block: 'start' })
 }
-onMounted(() => reveal(heading.value))
+onMounted(() => {
+  reveal(heading.value)
+})
 watch([candidate, readError], async () => {
   await nextTick()
   reveal(result.value)
@@ -82,7 +84,10 @@ watch([candidate, readError], async () => {
           role="alert"
           class="om-error"
         >
-          {{ t(readError) }}
+          <template v-if="readError.displayId">
+            <bdi>{{ readError.displayId }}</bdi> ·
+          </template>
+          <span>{{ t(readError.key) }}</span>
         </p>
         <RecordPreview
           v-else-if="candidate"

@@ -107,20 +107,23 @@ async function revokeDuringRead(peer, hold) {
   const model = '**/events/model?*'
   const started = Promise.withResolvers()
   const release = Promise.withResolvers()
-  await peer.page.route(
-    '**/ui/workspace?locale=en',
-    async (route) => {
-      if (hold) {
-        started.resolve()
-        await release.promise
-        await route.continue()
-      } else {
-        await route.abort()
-        started.resolve()
-      }
-    },
-    { times: 1 },
-  )
+  const catalog = '**/ui/workspace?locale=en'
+  const handled = Promise.withResolvers()
+  let intercepted = false
+  // Keep interception active until both concurrent routes have settled.
+  async function intercept(route) {
+    if (intercepted) return route.continue()
+    intercepted = true
+    if (!hold) {
+      handled.resolve(route.abort())
+      started.resolve()
+      return
+    }
+    started.resolve()
+    await release.promise
+    handled.resolve(route.continue())
+  }
+  await peer.page.route(catalog, intercept)
   await peer.page.route(
     model,
     async (route) => {
@@ -134,12 +137,15 @@ async function revokeDuringRead(peer, hold) {
   try {
     await peer.field('language').selectOption('en')
     assert.equal((await denied).status(), 403)
-    await peer.page.locator(articles).waitFor()
-    assert.equal(await peer.field('slug').count(), 0)
-    assert.equal(await peer.page.locator(other).count(), 0)
+    // The protected form must disappear before a new catalog can load.
+    await peer.field('slug').waitFor({ state: 'detached' })
   } finally {
     release.resolve()
+    await handled.promise
+    await peer.page.unroute(catalog, intercept)
   }
+  await peer.page.locator(articles).waitFor()
+  assert.equal(await peer.page.locator(other).count(), 0)
 }
 
 async function twoTabs(actor, peer, id) {

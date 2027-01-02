@@ -20,7 +20,7 @@ const props = defineProps<{
   lookup?: boolean
 }>()
 const emit = defineEmits<{
-  open: [id?: string]
+  open: [pathId?: string, displayId?: string]
   available: [loaded: boolean]
 }>()
 const position = defineModel<ListPosition>('position', { required: true })
@@ -110,7 +110,7 @@ function open(record?: Summary) {
     focus: record?.id,
     scroll: globalThis.scrollY,
   }
-  emit('open', record?.pathId ?? record?.id)
+  emit('open', record?.pathId ?? record?.id, record?.id)
 }
 
 function filter(offset = 0, clear = false) {
