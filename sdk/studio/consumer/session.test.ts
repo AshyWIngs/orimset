@@ -10,6 +10,11 @@ import {
   logout,
   type LoginData,
 } from '../dist/index.js'
+import {
+  guestMessages,
+  messageOutage,
+  workspaceMessages,
+} from './messages.test.ts'
 
 import {
   baseUrl,
@@ -22,6 +27,7 @@ import {
   editor,
   isSession,
   localFetch,
+  loginMessagesPath,
   port,
   required,
   requiredWriteHeaders,
@@ -35,6 +41,7 @@ import {
   recordPath,
   readyPath,
   publishPath,
+  workspaceMessagesPath,
 } from './transport.test.ts'
 
 async function rejectedLogins() {
@@ -92,6 +99,7 @@ async function lifecycle(body: LoginData['body'], actions: string[]) {
   assert.ok(current.data.login === body.login)
   assert.ok(current.data.expiresAt === session.expiresAt)
   assert.ok(isDeepStrictEqual(current.data.permissions, session.permissions))
+  await workspaceMessages(Cookie, actions.includes('publish'))
 
   const end = {
     ...client,
@@ -120,6 +128,7 @@ async function lifecycle(body: LoginData['body'], actions: string[]) {
 async function outage() {
   const session = required('session cookie', process.env.STUDIO_SESSION_COOKIE)
   assert.ok(isSession(session))
+  await messageOutage(session)
   check(
     await getRecord({
       ...client,
@@ -154,6 +163,8 @@ await test(scenario, async (t) => {
     [
       csrfPath,
       sessionPath,
+      loginMessagesPath,
+      workspaceMessagesPath,
       modelPath,
       recordsPath,
       recordPath,
@@ -188,6 +199,7 @@ await test(scenario, async (t) => {
     return outage()
   }
   assert.equal(scenario, 'initial')
+  await guestMessages()
   const malformed = await getCsrf({
     ...client,
     fetch(input, init) {
