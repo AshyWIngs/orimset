@@ -22,17 +22,7 @@ const emit = defineEmits<{
   saved: [id: string]
 }>()
 const form = drafts(props.initialLocale)
-const {
-  source,
-  active,
-  selected,
-  forms,
-  current,
-  dirty,
-  locales,
-  translation,
-  select,
-} = form
+const { source, active, selected, current, dirty, locales, translation } = form
 const {
   studio,
   busy,
@@ -88,7 +78,8 @@ function status(code: string) {
   if (changed(code)) return t('admin.editor.unsaved')
   const item = translation(code)
   if (item) return t('admin.editor.' + item.state)
-  return t(forms.has(code) ? 'admin.editor.new' : 'admin.editor.add')
+  if (!form.forms.has(code)) return t('admin.editor.add')
+  return source.value?.record ? '' : t('admin.editor.new')
 }
 function edited() {
   if (!needsComparison.value) clear()
@@ -130,8 +121,9 @@ watch([problem, success], async ([error, done]) => {
   const invalid = panel.value?.querySelector<globalThis.HTMLElement>(
     '[aria-invalid=true]',
   )
-  if (invalid) invalid.focus()
-  else feedback.value?.focus()
+  const target = invalid ?? feedback.value
+  target?.focus({ preventScroll: !!invalid })
+  invalid?.scrollIntoView({ block: 'center' })
 })
 </script>
 
@@ -263,10 +255,10 @@ watch([problem, success], async ([error, done]) => {
           :disabled="busy"
           :aria-current="active === code"
           :data-state="changed(code) ? 'changed' : translation(code)?.state"
-          @click="select(code)"
+          @click="form.select(code)"
         >
           <b>{{ language(code) }}</b>
-          <span>{{ status(code) }}</span>
+          <span v-if="status(code)">{{ status(code) }}</span>
           <span
             v-if="translation(code)?.live"
             class="studio-live"
@@ -297,23 +289,24 @@ watch([problem, success], async ([error, done]) => {
             class="om-row studio-between"
           >
             <p v-if="dirty">{{ t('admin.editor.saveFirst') }}</p>
-            <template v-else-if="selected.state === 'draft'">
-              <p>{{ t('admin.editor.prepareScope') }}</p>
-              <button
-                class="om-button"
-                data-action="prepare"
-                :disabled="disabled"
-                @click="commit('prepare')"
-              >
-                {{ t('admin.editor.prepare') }}
-              </button>
-            </template>
+            <p v-else-if="selected.state === 'draft'">
+              {{ t('admin.editor.prepareScope') }}
+            </p>
+            <button
+              v-if="selected.state === 'draft'"
+              class="om-button"
+              data-action="prepare"
+              :disabled="disabled || dirty"
+              @click="commit('prepare')"
+            >
+              {{ t('admin.editor.prepare') }}
+            </button>
             <button
               v-else-if="allowed"
               ref="publishButton"
               class="om-button"
               data-action="publish"
-              :disabled="disabled"
+              :disabled="disabled || dirty"
               @click="reviewLatest"
             >
               {{ t('admin.publish.action') }}

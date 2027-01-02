@@ -278,6 +278,7 @@ async function rejected(editor, publisher, id, read) {
 
 async function errors(actor) {
   await actor.click('back')
+  await actor.page.setViewportSize({ width: 320, height: 800 })
   await actor.click('create')
   await actor.fill('title', 'Kopia')
   await actor.save(201)
@@ -289,14 +290,14 @@ async function errors(actor) {
       .locator('[name=' + name + '][aria-invalid=true]:focus')
       .waitFor()
     assert.ok(await control.getAttribute('aria-describedby'))
+    const message = await actor.page.getByRole('alert').boundingBox()
+    assert.ok(message && message.y >= 0 && message.y + message.height <= 800)
   }
   await invalid('slug')
   assert.equal(await actor.page.locator('#slug-path').count(), 0)
-  assert.equal(
-    await actor.field('slug').getAttribute('placeholder'),
-    'spacer-po-parku',
-  )
+  assert.equal(await actor.field('slug').getAttribute('placeholder'), 'spacer')
   await actor.fill('slug', 'invalid/path')
+  assert.ok(await actor.action('prepare').isDisabled())
   await actor.save()
   await actor.command('prepare', 422)
   await invalid('slug')

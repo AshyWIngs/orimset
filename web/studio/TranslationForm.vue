@@ -21,8 +21,8 @@ const invalid = computed(() =>
 )
 const example = computed(() => {
   if (props.collection !== 'articles') return
-  if (props.locale === 'pl') return 'spacer-po-parku'
-  if (props.locale === 'en') return 'park-walk'
+  if (props.locale === 'pl') return 'spacer'
+  if (props.locale === 'en') return 'walk'
   return '2027-01'
 })
 const slugPath = computed(() => {
