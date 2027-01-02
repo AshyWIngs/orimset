@@ -66,6 +66,7 @@ function materialLanguage(route: ShallowRef<Route>) {
   }
   function rememberLocale(materialLocale: string) {
     if (!route.value.id) return
+    restoredLocale.value = materialLocale
     const state = entryState()
     if (state.materialLocale !== materialLocale)
       history.replaceState({ ...state, materialLocale }, '')
@@ -138,13 +139,18 @@ export function navigation() {
     history.replaceState(entryState(), '', path(current))
     route.value = current
   }
-  function pop() {
+  function pop(event: PopStateEvent) {
     const target = parsePath()
     if (!writing.value && !dirty.value) {
       load(target)
       return
     }
-    history.pushState(null, '', path(route.value))
+    // Prevent Nuxt from replacing the restored editor URL after its async guards.
+    event.stopImmediatePropagation()
+    // At popstate, history.state already belongs to the destination.
+    const materialLocale = language.restoredLocale.value
+    const state = route.value.id && materialLocale ? { materialLocale } : null
+    history.pushState(state, '', path(route.value))
     ask(() => {
       dirty.value = false
       history.back()
@@ -159,11 +165,11 @@ export function navigation() {
     const { materialLocale } = entryState()
     if (route.value.id && typeof materialLocale === 'string')
       language.restoredLocale.value = materialLocale
-    window.addEventListener('popstate', pop)
+    window.addEventListener('popstate', pop, true)
     window.addEventListener('beforeunload', beforeUnload)
   })
   onUnmounted(() => {
-    window.removeEventListener('popstate', pop)
+    window.removeEventListener('popstate', pop, true)
     window.removeEventListener('beforeunload', beforeUnload)
   })
   return {
