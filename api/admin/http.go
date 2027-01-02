@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/json/v2"
+	"errors"
 	"mime"
 	"net/http"
 	"time"
@@ -127,6 +128,7 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 		Responses:   httperror.Responses(unauthenticated, forbidden, unavailable), Security: auth,
 		DefaultStatus: http.StatusNoContent,
 	}, s.logout)
+	s.registerMessages(api)
 	s.registerEditorial(api, authority)
 	docs.Register(router)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -184,6 +186,24 @@ func (w *safeResponse) Write(data []byte) (int, error) {
 		return len(data), nil
 	}
 	return w.ResponseWriter.Write(data)
+}
+
+func (s *service) requireSession(ctx context.Context, r *http.Request) (
+	string, Session, *httperror.Error,
+) {
+	cookies := r.CookiesNamed(sessionName)
+	if len(cookies) != 1 || cookies[0].Value == "" {
+		return "", Session{}, &unauthenticated
+	}
+	token := cookies[0].Value
+	data, err := session(ctx, s.db, token)
+	if err != nil {
+		if errors.Is(err, unauthenticated) {
+			return "", Session{}, &unauthenticated
+		}
+		return "", Session{}, &unavailable
+	}
+	return token, data, nil
 }
 
 func (s *service) guard(r *http.Request, authority string) *httperror.Error {

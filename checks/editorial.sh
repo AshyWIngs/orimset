@@ -11,6 +11,8 @@ check_studio_contract() {
         .paths | with_entries(.value |= keys) == {
             "/api/v1/studio/csrf": ["get"],
             "/api/v1/studio/session": ["delete","get","post"],
+            "/api/v1/studio/ui/login": ["get"],
+            "/api/v1/studio/ui/workspace": ["get"],
             ($base + "/model"): ["get"],
             ($records): ["get","post"],
             ($record): ["get","patch"],

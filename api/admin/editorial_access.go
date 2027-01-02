@@ -44,18 +44,11 @@ func (s *service) authorize(ctx context.Context, r *http.Request, authority stri
 	op *huma.Operation,
 ) (staffAccess, *httperror.Error) {
 	var user staffAccess
-	cookies := r.CookiesNamed(sessionName)
-	if len(cookies) != 1 || cookies[0].Value == "" {
-		return user, &unauthenticated
+	token, data, failure := s.requireSession(ctx, r)
+	if failure != nil {
+		return user, failure
 	}
-	user.token = cookies[0].Value
-	data, err := session(ctx, s.db, user.token)
-	if err != nil {
-		if errors.Is(err, unauthenticated) {
-			return user, &unauthenticated
-		}
-		return user, &unavailable
-	}
+	user.token = token
 	user.login = data.Login
 	user.permission = Permission{r.PathValue("collection"), actionEdit}
 	if op.OperationID == publishOperation {

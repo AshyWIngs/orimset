@@ -123,10 +123,13 @@ SELECT to_regnamespace('studio') IS NULL
 		t.Fatalf("expected transactional catalog rejection, got %v", err)
 	}
 	exec("ALTER TABLE studio.sessions DROP COLUMN unexpected")
-	upgradeStudio(t, db, exec, reject)
+	upgradeStudio(t, db, provider, exec, reject)
+	upgradeMessages(t, db, provider, exec, reject)
 }
 
-func upgradeStudio(t *testing.T, db *sql.DB, exec func(string), reject func()) {
+func upgradeStudio(t *testing.T, db *sql.DB, provider *goose.Provider,
+	exec func(string), reject func(),
+) {
 	t.Helper()
 	ctx := t.Context()
 	exec(`
@@ -155,12 +158,18 @@ INSERT INTO content.translations VALUES
 	exec("ALTER TABLE content.translations ADD COLUMN unexpected text")
 	reject()
 	exec("ALTER TABLE content.translations DROP COLUMN unexpected")
-	if err := Up(ctx); err != nil {
+	if err := check(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	checkEditorialDefaults(t, db)
 	checkEditorialGrants(exec, reject)
-	if err := Up(ctx); err != nil {
+	if err := check(ctx, db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := provider.UpTo(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
 	if before != studioSnapshot(t, db) {
@@ -252,4 +261,94 @@ SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version)
 	if err != nil || !initialized {
 		t.Fatal("expected v3 legacy defaults and localized labels", err)
 	}
+}
+
+func upgradeMessages(t *testing.T, db *sql.DB, provider *goose.Provider,
+	exec func(string), reject func(),
+) {
+	t.Helper()
+	ctx := t.Context()
+	exec(`
+UPDATE content.records SET revision=2, created_by='writer' WHERE record_id='r_101';
+UPDATE content.translations SET draft_slug='nowy', draft_model_version=1
+WHERE translation_id='tr_201';
+INSERT INTO studio.editorial_audit (
+    command_name, login_name, collection_key, record_id, languages,
+    previous_revision, new_revision, model_version
+) VALUES ('update','writer','articles','r_101',ARRAY['pl'],1,2,1);`)
+	before := editorialSnapshot(t, db)
+	exec("CREATE TABLE studio.ui_messages (unexpected text)")
+	reject()
+	exec("DROP TABLE studio.ui_messages")
+	exec("ALTER TABLE studio.editorial_audit SET UNLOGGED")
+	reject()
+	exec("ALTER TABLE studio.editorial_audit SET LOGGED")
+
+	// Drift between preflight and Goose must abort the transaction.
+	exec("ALTER TABLE studio.editorial_audit ADD COLUMN unexpected text")
+	reject()
+	_, err := provider.UpTo(ctx, 4)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "P0001" {
+		t.Fatalf("expected transactional v4 catalog rejection, got %v", err)
+	}
+	exec("ALTER TABLE studio.editorial_audit DROP COLUMN unexpected")
+	if err := Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if before != editorialSnapshot(t, db) {
+		t.Fatal("v4 upgrade changed v3 installation data")
+	}
+	checkMessageGrants(exec, reject)
+	exec("UPDATE studio.ui_messages SET message_text='Custom' WHERE message_key='ui.retry'")
+	if err := Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var preserved bool
+	err = db.QueryRowContext(ctx, `
+SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version)
+        = ARRAY[0,1,2,3,4]::bigint[]
+    AND (SELECT count(*) FROM studio.ui_messages) = 264
+    AND (SELECT count(*) FROM studio.ui_messages
+        WHERE message_key='ui.retry' AND message_text='Custom') = 4`).Scan(&preserved)
+	if err != nil || !preserved || before != editorialSnapshot(t, db) {
+		t.Fatal("repeated Up must preserve installation data and customized messages", err)
+	}
+}
+
+func editorialSnapshot(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var result string
+	err := db.QueryRowContext(t.Context(), `
+SELECT jsonb_build_array(
+    (SELECT jsonb_agg(r ORDER BY collection_key, record_id) FROM content.records r),
+    (SELECT jsonb_agg(t ORDER BY translation_id) FROM content.translations t),
+    (SELECT jsonb_agg(a ORDER BY collection_key, record_id, new_revision)
+        FROM studio.editorial_audit a)
+)::text`).Scan(&result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return studioSnapshot(t, db) + result
+}
+
+func checkMessageGrants(exec func(string), reject func()) {
+	exec("REVOKE SELECT ON studio.ui_messages FROM studio_api")
+	reject()
+	exec("GRANT SELECT ON studio.ui_messages TO studio_api")
+	exec("GRANT UPDATE (message_text) ON studio.ui_messages TO studio_api")
+	reject()
+	exec("REVOKE UPDATE (message_text) ON studio.ui_messages FROM studio_api")
+	exec("GRANT MAINTAIN ON studio.ui_messages TO fixture")
+	reject()
+	exec("REVOKE MAINTAIN ON studio.ui_messages FROM fixture")
+	exec("GRANT SELECT ON studio.ui_messages TO PUBLIC")
+	reject()
+	exec("REVOKE SELECT ON studio.ui_messages FROM PUBLIC")
+	exec("ALTER TABLE studio.ui_messages SET UNLOGGED")
+	reject()
+	exec("ALTER TABLE studio.ui_messages SET LOGGED")
+	exec("ALTER TABLE studio.ui_messages ADD COLUMN unexpected text")
+	reject()
+	exec("ALTER TABLE studio.ui_messages DROP COLUMN unexpected")
 }

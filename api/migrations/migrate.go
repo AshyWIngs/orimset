@@ -26,6 +26,7 @@ WITH runtime AS (
     WHERE n.nspname IN ('public','content','studio')
 ), installed AS (
     SELECT CASE
+        WHEN to_regclass('studio.ui_messages') IS NOT NULL THEN 4
         WHEN to_regclass('studio.editorial_audit') IS NOT NULL THEN 3
         WHEN to_regnamespace('studio') IS NOT NULL THEN 2
         WHEN to_regnamespace('content') IS NOT NULL THEN 1
@@ -80,7 +81,8 @@ WITH runtime AS (
         (3, 'content', 'releases', NULL, 'studio_api', 'INSERT'),
         (3, 'content', 'releases', 'is_live', 'studio_api', 'UPDATE'),
         (3, 'content', 'release_fields', NULL, 'studio_api', 'SELECT'),
-        (3, 'content', 'release_fields', NULL, 'studio_api', 'INSERT')
+        (3, 'content', 'release_fields', NULL, 'studio_api', 'INSERT'),
+        (4, 'studio', 'ui_messages', NULL, 'studio_api', 'SELECT')
     ) privileges(since, schema_name, relation_name, column_name, role_name, privilege_type)
     WHERE since <= (SELECT version FROM installed)
 )
@@ -131,7 +133,7 @@ SELECT version,
                 OR has_schema_privilege(r.oid, n.oid, 'CREATE,USAGE WITH GRANT OPTION')
                 OR has_schema_privilege(r.oid, n.oid, 'USAGE')
                     <> (CASE WHEN n.nspname = 'content'
-                        THEN r.rolname = 'content_reader' OR version = 3
+                        THEN r.rolname = 'content_reader' OR version >= 3
                         ELSE r.rolname = 'studio_api' END))
     )
     AND NOT EXISTS (
