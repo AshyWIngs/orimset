@@ -9,6 +9,7 @@ import {
 } from '../../sdk/studio/generated'
 import type {
   RecordVersion,
+  LiveRelease,
   Session,
   Published,
   CreateRecordErrors,
@@ -286,13 +287,22 @@ function checkResult(
   const item = record.translations.find((t) => t.locale === locale)
   if (action === 'prepare' && item?.state !== 'ready') throw new Failure(503)
   if (action === 'publish') {
-    if (
-      !published(version) ||
-      item?.live?.publicationVersion !== version.publicationVersion ||
-      locale !== version.locale ||
-      item.live.slug !== version.slug
-    )
-      throw new Failure(503)
+    checkPublication(version, item?.live, locale)
+  }
+}
+
+function checkPublication(
+  version: RecordVersion | Published,
+  live: LiveRelease | undefined,
+  locale: string,
+) {
+  if (
+    !published(version) ||
+    live?.publicationVersion !== version.publicationVersion ||
+    locale !== version.locale ||
+    live.slug !== version.slug
+  ) {
+    throw new Failure(503)
   }
 }
 
@@ -330,13 +340,14 @@ export function commands(
     }
   }
   function pending(action: Action) {
+    if (!active() || busy.value || needsComparison.value) return
+    if ((action === 'save') !== form.dirty.value) return
     if (action !== 'publish') return form.source.value
     return state.allowed.value ? review.value : undefined
   }
   async function commit(action: Action) {
     const source = pending(action)
-    if (!source || !active() || busy.value || needsComparison.value) return
-    if (action === 'save' ? !form.dirty.value : form.dirty.value) return
+    if (!source) return
     busy.value = true
     state.clear()
     review.value = undefined

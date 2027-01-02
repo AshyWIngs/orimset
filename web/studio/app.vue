@@ -21,6 +21,7 @@ const {
   reset,
   saved,
 } = navigation()
+const collection = computed(() => route.value.collection)
 const {
   locale,
   user,
@@ -35,11 +36,10 @@ const {
   signIn,
   signOut,
   changeLanguage,
-} = createStudio(reset)
+} = createStudio(reset, collection)
 const theme = ref('light')
 const username = ref('')
 const password = ref('')
-const collection = computed(() => route.value.collection)
 const allowed = computed(
   () => collection.value && collections.value.includes(collection.value),
 )
@@ -132,6 +132,7 @@ function submit() {
       <button
         v-if="retry"
         data-action="retry"
+        :disabled="locked"
         class="om-button"
         @click="retry()"
       >

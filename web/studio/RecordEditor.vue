@@ -57,7 +57,9 @@ const {
   accept,
   keep,
   clear,
-} = commands(props, form, (id) => emit('saved', id))
+} = commands(props, form, (id) => {
+  emit('saved', id)
+})
 const { t, language, model, collectionName } = studio
 const blocked = computed(() => busy.value || studio.busy.value)
 const disabled = computed(() => blocked.value || needsComparison.value)
@@ -85,8 +87,20 @@ function cancel() {
   review.value = undefined
 }
 
-watch(dirty, (value) => emit('dirty', value), { flush: 'sync' })
-watch(busy, (value) => emit('writing', value), { flush: 'sync' })
+watch(
+  dirty,
+  (value) => {
+    emit('dirty', value)
+  },
+  { flush: 'sync' },
+)
+watch(
+  busy,
+  (value) => {
+    emit('writing', value)
+  },
+  { flush: 'sync' },
+)
 watch(review, async (value) => {
   await nextTick()
   const modal = dialog.value

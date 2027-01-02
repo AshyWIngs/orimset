@@ -7,7 +7,11 @@ import type {
 } from '../../sdk/studio/generated'
 
 export type Snapshot = { model: Model; record?: Article }
-type Draft = { slug: string; fields: Map<string, string> }
+type Draft = {
+  slug: string
+  fields: Map<string, string>
+  initial: ReadonlyMap<string, string | null>
+}
 
 export function address(collection: string, locale: string, slug: string) {
   if (collection !== 'articles') return slug
@@ -19,7 +23,7 @@ export function address(collection: string, locale: string, slug: string) {
 function difference(locale: string, draft: Draft, before?: Translation) {
   const change: TranslationChange = { locale }
   const fields = Array.from(draft.fields).filter(
-    ([key, value]) => value !== (before?.fields?.[key] ?? ''),
+    ([key, value]) => value !== (draft.initial.get(key) ?? ''),
   )
   if (fields.length) {
     change.fields = Object.fromEntries(
@@ -30,10 +34,10 @@ function difference(locale: string, draft: Draft, before?: Translation) {
   return change.fields || change.slug !== undefined ? [change] : []
 }
 
-export function drafts(initial: string) {
+export function drafts(initialLocale: string) {
   const source = shallowRef<Snapshot>()
   const forms = reactive(new Map<string, Draft>())
-  const active = ref(initial)
+  const active = ref(initialLocale)
   const locales = computed(() =>
     Array.from(
       new Set([
@@ -74,12 +78,13 @@ export function drafts(initial: string) {
       return
     const original = translation(locale)
     if (original && (!original.editable || !original.fields)) return
+    const initial = new Map(Object.entries(original?.fields ?? {}))
     const fields = new Map(
       model.fields.map(
-        (field) => [field.key, original?.fields?.[field.key] ?? ''] as const,
+        (field) => [field.key, initial.get(field.key) ?? ''] as const,
       ),
     )
-    forms.set(locale, { slug: original?.slug ?? '', fields })
+    forms.set(locale, { slug: original?.slug ?? '', fields, initial })
   }
   function replace(snapshot: Snapshot) {
     source.value = snapshot

@@ -7,11 +7,12 @@ export function fixtureMessages(page, groups) {
     const url = new URL(route.request().url())
     const locale = url.searchParams.get('locale')
     const index = ['ru', 'en', 'pl', 'kk'].indexOf(locale)
+    if (index < 0) return route.abort()
     const allowed = url.pathname.endsWith('/login') ? 'L' : groups()
     const messages = Object.fromEntries(
       rows
         .filter(([group]) => allowed.includes(group))
-        .map(([, key, ...values]) => [key, values[index]]),
+        .map(([, key, ...values]) => [key, values.at(index)]),
     )
     return route.fulfill({ json: { locale, messages } })
   })

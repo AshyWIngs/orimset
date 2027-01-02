@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { globSync, readFileSync } from 'node:fs'
+import { globSync, openAsBlob } from 'node:fs'
 import { env } from 'node:process'
 import { readContent } from '../../sdk/public/dist/index.js'
 import { hydrated, watchHydration } from '../portal/recovery.test.mjs'
@@ -13,12 +13,15 @@ export const updated = 'Kraków wieczorem'
 export async function isolation(browser) {
   const context = await browser.newContext({ ignoreHTTPSErrors: true })
   try {
-    const get = async (host, path) =>
+    const get = (host, path) =>
       context.request.get(host + path, { maxRedirects: 0 })
     const studio = await get(env.STUDIO_URL, '/')
     assert.equal(studio.status(), 200)
     const html = await studio.text()
-    assert.doesNotMatch(html, /admin\.|DRAFT_|editor|publisher/)
+    assert.ok(
+      !/admin\.|DRAFT_|editor|publisher/.test(html),
+      'Private content before login',
+    )
     const asset = html.match(/src="(\/_studio\/[^"]+\.js)"/)[1]
     const invalid = [
       '/unknown',
@@ -38,9 +41,17 @@ export async function isolation(browser) {
         assert.ok(!(await result.text()).includes('id="__nuxt"'), result.url())
       }),
     )
-    for (const file of globSync('web/.output/public/**/*.{js,json,html,css}')) {
-      assert.doesNotMatch(readFileSync(file, 'utf8'), privateData, file)
-    }
+    const assets = globSync('web/.output/public/**/*.{js,json,html,css}', {
+      withFileTypes: true,
+    })
+    assert.ok(assets.some((file) => file.name.endsWith('.js')))
+    await Promise.all(
+      assets.map(async (file) => {
+        assert.ok(file.isFile())
+        const blob = await openAsBlob(file.parentPath + '/' + file.name)
+        assert.ok(!privateData.test(await blob.text()), file.name)
+      }),
+    )
   } finally {
     await context.close()
   }

@@ -7,7 +7,7 @@ import {
   ref,
   shallowRef,
 } from 'vue'
-import type { InjectionKey, ShallowRef } from 'vue'
+import type { ComputedRef, InjectionKey, ShallowRef } from 'vue'
 import {
   getCsrf,
   getModel,
@@ -31,7 +31,7 @@ const recovery = {
 
 type Locale = keyof typeof recovery
 export const languages = Object.keys(recovery) as Locale[]
-type Messages = Record<string, string>
+type Messages = ReadonlyMap<string, string>
 const studio: InjectionKey<ReturnType<typeof createStudio>> = Symbol('studio')
 
 export function useStudio() {
@@ -76,7 +76,7 @@ function dictionaries() {
     }
   }
   function t(key: string) {
-    const text = workspace.value?.[key] ?? guest.value?.[key]
+    const text = workspace.value?.get(key) ?? guest.value?.get(key)
     if (text) return text
     if (key === 'ui.retry') return recovery[locale.value][1]
     if (key === 'ui.unavailable') return recovery[locale.value][0]
@@ -97,7 +97,10 @@ function dictionaries() {
   }
 }
 
-export function createStudio(home: () => void) {
+export function createStudio(
+  home: () => void,
+  collection: ComputedRef<string | undefined>,
+) {
   const words = dictionaries()
   const user = shallowRef<Session>()
   const busy = ref(false)
@@ -109,7 +112,7 @@ export function createStudio(home: () => void) {
         .filter((p) => p.action === 'edit')
         .map((p) => p.collection) ?? [],
   )
-  const auth = { ...words, user, busy, notice, retry, collections }
+  const auth = { ...words, user, busy, notice, retry, collections, collection }
   const actions = sessionActions(auth, home)
   const value = { ...auth, ...actions }
   provide(studio, value)
@@ -118,6 +121,7 @@ export function createStudio(home: () => void) {
 
 type Access = ReturnType<typeof dictionaries> & {
   user: ShallowRef<Session | undefined>
+  collection: ComputedRef<string | undefined>
   busy: { value: boolean }
   notice: { value: string }
   retry: { value: (() => void) | undefined }
@@ -176,13 +180,17 @@ function sessionActions(auth: Access, home: () => void) {
     () => ++generation,
     () => generation,
     restore,
-    () => restart('admin.logoutFailed'),
+    () => {
+      restart('admin.logoutFailed')
+    },
     () => {
       clear()
       home()
       channel?.postMessage(null)
     },
-    () => channel?.postMessage(null),
+    () => {
+      channel?.postMessage(null)
+    },
   )
   onMounted(() => {
     if ('BroadcastChannel' in window) {
@@ -191,7 +199,9 @@ function sessionActions(auth: Access, home: () => void) {
     }
     void restore()
   })
-  onUnmounted(() => channel?.close())
+  onUnmounted(() => {
+    channel?.close()
+  })
   return { ...operations, ...guard }
 }
 
@@ -228,9 +238,10 @@ function monitor(auth: Access, invalidate: () => void, version: () => number) {
   function failure(error: unknown) {
     if (denied(error, user.value) || pending !== user.value) return
     auth.notice.value = 'ui.unavailable'
-    auth.retry.value = () => {
-      void verify()
-    }
+    auth.retry.value = checkAccess
+  }
+  function checkAccess() {
+    void verify()
   }
   async function verify() {
     const actor = user.value
@@ -241,7 +252,10 @@ function monitor(auth: Access, invalidate: () => void, version: () => number) {
     try {
       const current = await read(getSession())
       if (!latest() || (sameAccess(actor, current) && actor !== pending)) return
-      if (!canContinue(actor, current, auth.labels.value)) return invalidate()
+      if (!canContinue(actor, current, auth.collection.value)) {
+        invalidate()
+        return
+      }
       pending = restrict(actor, current)
       user.value = pending
       const messages = await catalog('workspace', auth.locale.value)
@@ -260,13 +274,13 @@ function monitor(auth: Access, invalidate: () => void, version: () => number) {
   }
   onMounted(() => {
     window.addEventListener('pageshow', resume)
-    window.addEventListener('focus', verify)
-    document.addEventListener('visibilitychange', verify)
+    window.addEventListener('focus', checkAccess)
+    document.addEventListener('visibilitychange', checkAccess)
   })
   onUnmounted(() => {
     window.removeEventListener('pageshow', resume)
-    window.removeEventListener('focus', verify)
-    document.removeEventListener('visibilitychange', verify)
+    window.removeEventListener('focus', checkAccess)
+    document.removeEventListener('visibilitychange', checkAccess)
   })
   return { denied }
 }
@@ -292,14 +306,13 @@ async function localize(auth: Access, next: Locale, current: () => boolean) {
   auth.locale.value = next
 }
 
-async function authenticate(body: CredentialsWritable, current: () => boolean) {
-  const challenge = await read(getCsrf())
-  if (current()) await read(login({ body, headers: csrf(challenge.csrfToken) }))
-}
+type AccountAction =
+  | { kind: 'login'; body: CredentialsWritable }
+  | { kind: 'logout'; token: string }
+  | { kind: Locale }
 
-async function revoke(actor: Session) {
-  const result = await logout({ headers: csrf(actor.csrfToken) })
-  if (!result.response?.ok) throw new Failure(result.response?.status ?? 0)
+function requireLogout(response?: Response) {
+  if (!response?.ok) throw new Failure(response?.status ?? 0)
 }
 
 function account(
@@ -327,13 +340,12 @@ function account(
       notice.value = 'admin.logoutFailed'
     } else {
       notice.value = 'ui.unavailable'
-      retry.value = () => changeLanguage(action)
+      retry.value = () => {
+        changeLanguage(action)
+      }
     }
   }
-  async function run(
-    action: 'login' | 'logout' | Locale,
-    credentials?: CredentialsWritable,
-  ) {
+  async function run(action: AccountAction) {
     if (busy.value) return
     const ticket = start()
     const current = () => ticket === version()
@@ -341,33 +353,35 @@ function account(
     notice.value = ''
     retry.value = undefined
     try {
-      if (credentials) {
-        await authenticate(credentials, current)
-        if (current()) {
-          signedIn()
-          await restore()
-        }
-      } else if (action === 'logout') {
-        if (!user.value) return
-        await revoke(user.value)
+      if (action.kind === 'login') {
+        const challenge = await read(getCsrf())
+        if (!current()) return
+        const headers = csrf(challenge.csrfToken)
+        await read(login({ body: action.body, headers }))
+        if (!current()) return
+        signedIn()
+        await restore()
+      } else if (action.kind === 'logout') {
+        const result = await logout({ headers: csrf(action.token) })
+        requireLogout(result.response)
         if (current()) signedOut()
-      } else if (action !== 'login') {
-        await localize(auth, action, current)
+      } else {
+        await localize(auth, action.kind, current)
       }
     } catch (error) {
-      if (current()) failed(action, error)
+      if (current()) failed(action.kind, error)
     } finally {
       if (current()) busy.value = false
     }
   }
   function signIn(body: CredentialsWritable) {
-    void run('login', body)
+    void run({ kind: 'login', body })
   }
   function signOut() {
-    void run('logout')
+    if (user.value) void run({ kind: 'logout', token: user.value.csrfToken })
   }
   function changeLanguage(next: Locale) {
-    void run(next)
+    void run({ kind: next })
   }
   return { signIn, signOut, changeLanguage }
 }

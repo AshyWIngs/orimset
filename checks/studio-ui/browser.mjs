@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { existsSync, globSync, readFileSync } from 'node:fs'
+import { globSync, openAsBlob, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { env } from 'node:process'
 import { pathToFileURL, URL } from 'node:url'
@@ -29,7 +29,6 @@ export function sql(query) {
   ).trim()
 }
 
-const read = (file) => readFileSync(file, 'utf8')
 const assets = 'web/studio/.nuxt/dist/client/_studio/'
 const include = /web\/studio\/(?!\.)[^?]+\.(vue|ts)$/
 
@@ -37,17 +36,25 @@ async function collect(report, entries) {
   const scripts = entries.filter((entry) =>
     entry.url.startsWith(env.STUDIO_URL + '/_studio/'),
   )
+  // Only local build outputs can supply source maps, never a browser URL.
+  const files = globSync('*.js.map', { cwd: assets, withFileTypes: true })
+  const maps = await Promise.all(
+    files
+      .filter((file) => file.isFile())
+      .map(async (file) => {
+        const blob = await openAsBlob(resolve(assets, file.name))
+        const map = JSON.parse(await blob.text())
+        // Vite records paths relative to the client output, before asset grouping.
+        map.sources = map.sources.map(
+          (source) => pathToFileURL(resolve(assets, '..', source)).href,
+        )
+        return [file.name.slice(0, -4), map]
+      }),
+  )
+  const byScript = new Map(maps)
   for (const entry of scripts) {
-    const name = new URL(entry.url).pathname.split('/').at(-1)
-    assert.match(name, /^[\w.-]+\.js$/)
-    const file = assets + name + '.map'
-    if (!existsSync(file)) continue
-    const map = JSON.parse(read(file))
-    // Vite records paths relative to the client output, before asset grouping.
-    map.sources = map.sources.map(
-      (source) => pathToFileURL(resolve(assets, '..', source)).href,
-    )
-    entry.sourceMap = map
+    const map = byScript.get(new URL(entry.url).pathname.split('/').at(-1))
+    if (map) entry.sourceMap = globalThis.structuredClone(map)
   }
   await report.add(scripts)
 }
@@ -56,7 +63,9 @@ async function finish(report, actors) {
   const entries = await Promise.all(actors.map((actor) => actor.stopCoverage()))
   await collect(report, entries.flat())
   await report.generate()
-  const records = read('coverage/studio/lcov.info').split('end_of_record')
+  const records = readFileSync('coverage/studio/lcov.info', 'utf8').split(
+    'end_of_record',
+  )
   for (const source of globSync('web/studio/**/*.{vue,ts}')) {
     assert.ok(
       records.some(
@@ -148,7 +157,10 @@ export class Actor {
   async login() {
     await this.visit(env.STUDIO_URL)
     await this.fill('login', this.role)
-    const password = read(env.STUDIO_FIXTURES + '/' + this.role).trim()
+    assert.match(env.STUDIO_FIXTURES, /^\/tmp\/orimset-pg\.[a-zA-Z0-9]+$/)
+    assert.ok(['editor', 'publisher'].includes(this.role))
+    const file = await openAsBlob(resolve(env.STUDIO_FIXTURES, this.role))
+    const password = (await file.text()).trim()
     await this.field('password').evaluate((input, value) => {
       input.value = value
       input.dispatchEvent(new globalThis.Event('input', { bubbles: true }))

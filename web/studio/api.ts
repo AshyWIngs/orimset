@@ -87,7 +87,7 @@ export async function catalog(area: 'login' | 'workspace', locale: string) {
     'messages' in result &&
     validMessages(result.messages)
   ) {
-    return result.messages
+    return new Map(Object.entries(result.messages))
   }
   throw new Failure(503)
 }

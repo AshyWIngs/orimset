@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import { test } from 'node:test'
-import { launchPortal } from '../portal/recovery.test.mjs'
+import { bounded, launchPortal } from '../portal/recovery.test.mjs'
 import { staffBrowser, sql } from './browser.mjs'
 import { isolation, readers, slug, original, updated } from './visitor.mjs'
 
@@ -206,7 +206,8 @@ async function stale(editor, other, id) {
   await other.click('reload')
   await other.page.getByText(updated, { exact: false }).first().waitFor()
   assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
-  await other.language(pl)
+  await other.click('stay')
+  await retryLanguage(other)
   await other.click('reload')
   await other.page
     .locator('.studio-preview')
@@ -369,6 +370,63 @@ async function interruptedCreation(actor) {
   await actor.action('create').waitFor()
 }
 
+// Delay an actual authorized response until the other action has completed.
+async function holdCard(page) {
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await page.route(
+    '**/records/*?labelLocale=*',
+    async (route) => {
+      const response = await route.fetch()
+      assert.equal(response.status(), 200)
+      started.resolve()
+      await release.promise
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
+  return { started: started.promise, release: release.resolve }
+}
+
+async function revokedWhileLoading(actor, id) {
+  const held = await holdCard(actor.page)
+  await actor.page.locator('article[data-id="' + id + '"] button').click()
+  await bounded(held.started, 6000, 'Expected a pending record read')
+  actor.groups = 'S'
+  sql("DELETE FROM studio.assignments WHERE login_name='editor'")
+  try {
+    await actor.page.evaluate(() =>
+      globalThis.dispatchEvent(new globalThis.Event('focus')),
+    )
+    await actor.text('Нет доступных коллекций.')
+    assert.ok(await actor.action('logout').isEnabled())
+  } finally {
+    held.release()
+    sql("INSERT INTO studio.assignments VALUES ('editor','articles','editor')")
+  }
+  await actor.click('logout')
+  await actor.action('login').waitFor()
+  assert.equal(await actor.field('title').count(), 0)
+}
+
+async function retryLanguage(actor) {
+  const { page } = actor
+  await page.route('**/ui/workspace?*', (route) => route.abort(), { times: 1 })
+  await actor.field('language').selectOption(pl)
+  await actor.text('Сервис временно недоступен.')
+  const held = await holdCard(page)
+  await actor.click('reload')
+  await bounded(held.started, 6000, 'Expected a pending record read')
+  try {
+    assert.ok(await actor.action('retry').isDisabled())
+  } finally {
+    held.release()
+  }
+  await actor.action('discard').waitFor()
+  await actor.click('retry')
+  await page.locator('html[lang=pl]').waitFor()
+}
+
 async function permissionChange(publisher) {
   await publisher.tab(pl)
   await publisher.fill('title', 'Moja wersja')
@@ -474,6 +532,7 @@ test(
     await other.click('back')
     await interruptedCreation(other)
     await pagination(other)
+    await revokedWhileLoading(other, id)
     await revoked(editor, publisher, id)
     await read(updated, 2)
     await check()

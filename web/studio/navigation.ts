@@ -55,7 +55,10 @@ function guard() {
   const proposed = shallowRef<() => void>()
   function ask(action: () => void) {
     if (writing.value) return
-    if (!dirty.value) return action()
+    if (!dirty.value) {
+      action()
+      return
+    }
     proposed.value = action
     discardDialog.value?.showModal()
   }
@@ -103,7 +106,10 @@ export function navigation() {
   }
   function pop() {
     const target = parsePath()
-    if (!writing.value && !dirty.value) return load(target)
+    if (!writing.value && !dirty.value) {
+      load(target)
+      return
+    }
     history.pushState(null, '', path(route.value))
     ask(() => {
       dirty.value = false

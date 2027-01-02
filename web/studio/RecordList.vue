@@ -46,18 +46,22 @@ const filtered = computed(
 )
 let sequence = 0
 
-async function load(): Promise<void> {
-  const ticket = ++sequence
-  emit('available', false)
+function listQuery() {
   const { locale, state, offset } = position.value
-  error.value = ''
-  data.value = undefined
-  const query = {
+  return {
     locale: locale || undefined,
     state: state || undefined,
     offset,
     limit,
   }
+}
+
+async function load(): Promise<void> {
+  const ticket = ++sequence
+  emit('available', false)
+  const query = listQuery()
+  error.value = ''
+  data.value = undefined
   try {
     const [list, model] = await Promise.all([
       read(listRecords({ path, query })),
@@ -67,7 +71,7 @@ async function load(): Promise<void> {
     ])
     if (ticket !== sequence) return
     if (model) locales.value = model.locales
-    if (!list.items.length && offset > 0) {
+    if (!list.items.length && query.offset > 0) {
       position.value.offset =
         Math.max(0, Math.ceil(list.total / limit) - 1) * limit
       return load()

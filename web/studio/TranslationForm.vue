@@ -17,7 +17,10 @@ const invalid = computed(() =>
   props.field?.locale === props.locale ? props.field.key : undefined,
 )
 function update(key: string, event: globalThis.Event) {
-  values.value.set(key, (event.target as globalThis.HTMLTextAreaElement).value)
+  const input = event.currentTarget
+  if (!(input instanceof globalThis.HTMLTextAreaElement)) return
+  const text = input.value
+  values.value.set(key, text)
 }
 </script>
 
