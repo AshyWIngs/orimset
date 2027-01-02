@@ -102,6 +102,46 @@ async function lostList(actor) {
   await actor.language('ru')
 }
 
+async function revokeDuringRead(peer, hold) {
+  // Lose just this collection between the rights probe and the model read.
+  const model = '**/events/model?*'
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  await peer.page.route(
+    '**/ui/workspace?locale=en',
+    async (route) => {
+      if (hold) {
+        started.resolve()
+        await release.promise
+        await route.continue()
+      } else {
+        await route.abort()
+        started.resolve()
+      }
+    },
+    { times: 1 },
+  )
+  await peer.page.route(
+    model,
+    async (route) => {
+      sql(`DELETE FROM ${grants} WHERE ${editor} AND collection_key='events'`)
+      await started.promise
+      await route.continue()
+    },
+    { times: 1 },
+  )
+  const denied = peer.page.waitForResponse(model)
+  try {
+    await peer.field('language').selectOption('en')
+    assert.equal((await denied).status(), 403)
+    await peer.page.locator(articles).waitFor()
+    assert.equal(await peer.field('slug').count(), 0)
+    assert.equal(await peer.page.locator(other).count(), 0)
+  } finally {
+    release.resolve()
+  }
+}
+
 async function twoTabs(actor, peer, id) {
   await peer.visit(env.STUDIO_URL)
   await peer.page.locator(other).click()
@@ -117,32 +157,13 @@ async function twoTabs(actor, peer, id) {
     input.setSelectionRange(1, 4)
     return [input.selectionStart, input.selectionEnd, globalThis.scrollY]
   })
-  // Lose just this collection between the rights probe and the model read.
-  const model = '**/events/model?*'
-  const failed = Promise.withResolvers()
-  await peer.page.route(
-    '**/ui/workspace?locale=en',
-    async (route) => {
-      await route.abort()
-      failed.resolve()
-    },
-    { times: 1 },
-  )
-  await peer.page.route(
-    model,
-    async (route) => {
-      sql(`DELETE FROM ${grants} WHERE ${editor} AND collection_key='events'`)
-      await failed.promise
-      await route.continue()
-    },
-    { times: 1 },
-  )
-  const denied = peer.page.waitForResponse(model)
-  await peer.field('language').selectOption('en')
-  assert.equal((await denied).status(), 403)
-  await peer.page.locator(articles).waitFor()
-  assert.equal(await peer.field('slug').count(), 0)
-  assert.equal(await peer.page.locator(other).count(), 0)
+  await revokeDuringRead(peer, false)
+  sql("INSERT INTO studio.assignments VALUES ('editor','events','editor')")
+  await peer.visit(env.STUDIO_URL)
+  await peer.page.locator(other).click()
+  await peer.click('create')
+  await peer.field('slug').waitFor()
+  await revokeDuringRead(peer, true)
   assert.equal(await actor.field('title').inputValue(), 'Notes')
   assert.deepEqual(
     await actor

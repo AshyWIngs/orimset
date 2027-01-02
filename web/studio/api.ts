@@ -57,17 +57,26 @@ export function statusOf(error: unknown) {
   return error instanceof Failure ? error.status : 0
 }
 
-// A fast transport failure must not hide a later session or permission denial.
+// Denials take effect immediately. Other failures wait for the remaining checks.
 export async function readTogether<const T extends readonly unknown[]>(
   reads: T,
 ) {
-  const outcomes = await Promise.allSettled(reads)
-  const failures = outcomes.filter((item) => item.status === 'rejected')
-  const denial =
-    failures.find((item) => statusOf(item.reason) === 401) ??
-    failures.find((item) => statusOf(item.reason) === 403)
-  if (denial) throw denial.reason
-  return Promise.all(reads)
+  let deferred: { reason: unknown } | undefined
+  const results = await Promise.all(
+    reads.map(async (request) => {
+      try {
+        return await request
+      } catch (reason) {
+        const status = statusOf(reason)
+        if (status === 401 || status === 403) throw reason
+        deferred ??= { reason }
+        return undefined
+      }
+    }),
+  )
+  if (deferred) throw deferred.reason
+  // Array.map loses the tuple indices, but Promise.all preserves their order.
+  return results as { -readonly [K in keyof T]: Awaited<T[K]> }
 }
 
 export function csrf(token: string) {
