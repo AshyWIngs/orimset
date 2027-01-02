@@ -52,7 +52,7 @@ reject 23514 "INSERT INTO content.collections VALUES ('.',true)"
 [[ $(sql -c "SELECT count(*) FROM pg_class
     WHERE relnamespace = 'studio'::regnamespace AND relkind = 'r'
       AND relowner = 'content_owner'::regrole
-      AND obj_description(oid, 'pg_class') IS NOT NULL") == 4 ]]
+      AND obj_description(oid, 'pg_class') IS NOT NULL") == 5 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_constraint
     WHERE connamespace = 'studio'::regnamespace AND contype = 'f' AND convalidated") == 6 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_indexes WHERE schemaname = 'studio'
@@ -60,6 +60,9 @@ reject 23514 "INSERT INTO content.collections VALUES ('.',true)"
 [[ $(sql -c "SELECT count(*) FROM pg_attribute WHERE
     attrelid = 'studio.accounts'::regclass AND attname IN ('password_digest','password_salt')
     AND col_description(attrelid, attnum) IS NOT NULL") == 2 ]]
+reject 23505 "INSERT INTO studio.ui_messages VALUES ('ui.retry','ru','Duplicate')"
+reject 23514 "UPDATE studio.ui_messages SET message_text='   ' WHERE message_key='ui.retry'"
+reject 23514 "INSERT INTO studio.ui_messages VALUES ('ui.other','fr','Other')"
 reject 23514 "UPDATE studio.assignments SET role_key='admin' WHERE login_name='editor'"
 reject 23503 "UPDATE studio.assignments SET collection_key='absent' WHERE login_name='editor'"
 reject 23514 "INSERT INTO studio.sessions VALUES ('x','editor',now())"
@@ -68,10 +71,16 @@ export PGUSER=content_reader
 reject 42501 'SELECT * FROM studio.accounts'
 reject 42501 'SELECT * FROM studio.sessions'
 reject 42501 'SELECT * FROM studio.assignments'
+reject 42501 'SELECT * FROM studio.ui_messages'
 reject 42501 'SELECT * FROM studio.editorial_audit'
 reject 42501 'SELECT * FROM content.field_labels'
 reject 42501 'SELECT * FROM content.locales'
 export PGUSER=studio_api
+[[ $(sql -c 'SELECT count(*) FROM studio.ui_messages') == 264 ]]
+reject 42501 "INSERT INTO studio.ui_messages VALUES ('ui.other','ru','Other')"
+reject 42501 'UPDATE studio.ui_messages SET message_text=message_text'
+reject 42501 'DELETE FROM studio.ui_messages'
+reject 42501 'TRUNCATE studio.ui_messages'
 reject 42501 'SELECT * FROM content.publications'
 [[ $(sql -c 'SELECT count(*) FROM content.translations') == 4 ]]
 reject 42501 'UPDATE content.records SET created_by=NULL'

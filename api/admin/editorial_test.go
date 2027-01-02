@@ -21,7 +21,7 @@ func TestSessionPrecedesEditorialInputErrors(t *testing.T) {
 	} {
 		for _, cookies := range []string{"", sessionName + "=a; " + sessionName + "=b"} {
 			r := httptest.NewRequest(request.method, request.path, strings.NewReader("{"))
-			r.Header.Set("Cookie", cookies)
+			r.Header.Set(cookieHeader, cookies)
 			rec := httptest.NewRecorder()
 			h.ServeHTTP(rec, r)
 			if rec.Code != 401 || rec.Header().Get("Cache-Control") != "no-store" ||

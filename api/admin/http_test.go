@@ -40,7 +40,10 @@ func TestChallengeReplay(t *testing.T) {
 	}
 }
 
-const authority = "studio.localhost:41329"
+const (
+	authority    = "studio.localhost:41329"
+	cookieHeader = "Cookie"
+)
 
 func prepareLogin(t *testing.T, h http.Handler, body string) *http.Request {
 	t.Helper()
@@ -81,13 +84,40 @@ func TestInvalidCredentialsInput(t *testing.T) {
 
 func TestAmbiguousWriteHeaders(t *testing.T) {
 	h := Handler(nil, authority)
-	for _, header := range []string{"Origin", csrfHeader, "Cookie"} {
+	for _, header := range []string{"Origin", csrfHeader, cookieHeader} {
 		r := prepareLogin(t, h, "{}")
 		r.Header.Add(header, r.Header.Get(header))
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, r)
 		if rec.Code != 403 {
 			t.Errorf("expected 403 for repeated %s, got %d", header, rec.Code)
+		}
+	}
+}
+
+func TestMessageParameterErrorsWithAmbiguousSession(t *testing.T) {
+	h := Handler(nil, authority)
+	// A malformed parameter must not mask an invalid workspace session.
+	// The sign-in catalog ignores the same cookies and validates the query.
+	for _, tc := range []struct {
+		path string
+		want int
+		body string
+	}{
+		{"/api/v1/studio/ui/login", 400, `{"code":"invalid_request"}`},
+		{"/api/v1/studio/ui/workspace", 401, `{"code":"unauthenticated"}`},
+	} {
+		for _, raw := range []string{"locale=ru&", "&locale=ru", "locale=%zz", "locale=ru;x",
+			"locale=ru%00", "locale=ru&%6cocale=ru", "role=editor"} {
+			r := httptest.NewRequest(http.MethodGet, tc.path+"?"+raw, nil)
+			r.Header.Add(cookieHeader, sessionName+"=one")
+			r.Header.Add(cookieHeader, sessionName+"=two")
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, r)
+			if rec.Code != tc.want || strings.TrimSpace(rec.Body.String()) != tc.body {
+				t.Errorf("%s?%s got status %d, expected %d and %s", tc.path, raw,
+					rec.Code, tc.want, tc.body)
+			}
 		}
 	}
 }

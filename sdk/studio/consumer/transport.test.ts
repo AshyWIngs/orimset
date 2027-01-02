@@ -17,6 +17,8 @@ export const baseUrl = `https://studio.localhost:${port}`
 if (!port || configured !== baseUrl) throw new Error('Unexpected Studio URL')
 export const csrfPath = '/api/v1/studio/csrf'
 export const sessionPath = '/api/v1/studio/session'
+export const loginMessagesPath = '/api/v1/studio/ui/login'
+export const workspaceMessagesPath = '/api/v1/studio/ui/workspace'
 const collectionPath = '/api/v1/studio/collections/{collection}'
 export const recordsPath = collectionPath + '/records'
 export const recordPath = recordsPath + '/{id}'
@@ -31,6 +33,10 @@ const targets = [
   ['GET', sessionPath],
   ['POST', sessionPath],
   ['DELETE', sessionPath],
+  ['GET', loginMessagesPath + '?locale=pl'],
+  ['GET', loginMessagesPath + '?locale=PL'],
+  ['GET', workspaceMessagesPath + '?locale=pl'],
+  ['GET', workspaceMessagesPath + '?locale=PL'],
   ['GET', modelPath],
   ['GET', recordsPath],
   ['GET', recordPath],
@@ -61,6 +67,10 @@ await test('Reject unexpected Studio origins, routes and methods', () => {
     new Request(publicHost + sessionPath),
     new Request(baseUrl + '/api/v1/content/articles/sad?locale=pl'),
     new Request(baseUrl + sessionPath, { method: 'PATCH' }),
+    new Request(baseUrl + loginMessagesPath + '?locale=pl&extra=1'),
+    new Request(baseUrl + workspaceMessagesPath + '?locale=pl', {
+      method: 'POST',
+    }),
   ]) {
     assert.throws(() => route(request), /Unexpected Studio request/)
   }

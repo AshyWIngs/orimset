@@ -4,6 +4,7 @@
 set -euo pipefail
 
 source checks/editorial.sh
+source checks/studio-i18n.sh
 
 readonly -a status_only=(-o /dev/null -w '%{http_code}')
 
@@ -137,25 +138,35 @@ session() {
 check_revocation() {
     touch "$scratch/cookies"
     sign_in editor
+    snapshot_messages
+    workspace SAE
     cp "$scratch/cookies" "$scratch/previous"
     sign_in editor
+    request_messages 401 'workspace?locale=ru' -b "$scratch/previous"
     [[ $(edge_request -b "$scratch/previous" "${status_only[@]}" \
         "$STUDIO_URL/api/v1/studio/session") == 401 ]]
     session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
     sql -c "UPDATE studio.sessions SET expires_at=now()-interval '1 second'
         WHERE login_name='editor'"
+    request_messages 401 'workspace?locale=ru&extra=1' -b "$scratch/cookies"
     expect_denied_editorial 401
     [[ $(session "${status_only[@]}") == 401 ]]
     sign_in publisher
+    check_ui_catalog
     session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
     session -f | jq -e 'any(.permissions[]; .action=="publish")' >/dev/null
     sql -c "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'"
     session -f | jq -e '.permissions == [{"collection":"articles","action":"edit"}]' >/dev/null
+    workspace SAE
     check_demoted_publisher
+    sql -c "UPDATE studio.assignments SET collection_key='news' WHERE login_name='publisher'"
+    workspace SE
     sql -c "DELETE FROM studio.assignments WHERE login_name='publisher'"
+    workspace S
     expect_denied_editorial 403
     session -f | jq -e '.permissions == []' >/dev/null
     sql -c "DELETE FROM studio.sessions WHERE login_name='publisher'"
+    request_messages 401 'workspace?locale=ru&extra=1' -b "$scratch/cookies"
     expect_denied_editorial 401
     [[ $(session "${status_only[@]}") == 401 ]]
 }
@@ -164,6 +175,8 @@ check_outage() {
     [[ $(session "${status_only[@]}") == 503 ]]
     [[ $(session -X DELETE -H "@$scratch/token" -H "Origin: $STUDIO_URL" \
         "${status_only[@]}") == 503 ]]
+    request_messages 503 'login?locale=ru'
+    request_messages 503 'workspace?locale=ru' -b "$scratch/cookies"
     expect_denied_editorial 503
     local cookie
     cookie=$(awk '$6=="__Host-studio-session" {print $6 "=" $7}' "$scratch/cookies")
