@@ -66,10 +66,12 @@ async function pagination(actor) {
 }
 
 async function addressPreview(editor) {
+  const preview = editor.page.locator('#slug-path')
+  assert.equal(await preview.count(), 0)
   await editor.fill('slug', '.')
-  await editor.text('/pl/articles/spacer-po-parku')
+  assert.equal(await preview.count(), 0)
   await editor.fill('slug', '..')
-  await editor.text('/pl/articles/spacer-po-parku')
+  assert.equal(await preview.count(), 0)
   await editor.fill('slug', '%2e')
   await editor.text('/pl/articles/%252e')
   await editor.fill('slug', 'Spacer nad Wartą')
@@ -289,7 +291,11 @@ async function errors(actor) {
     assert.ok(await control.getAttribute('aria-describedby'))
   }
   await invalid('slug')
-  await actor.text('/pl/articles/spacer-po-parku')
+  assert.equal(await actor.page.locator('#slug-path').count(), 0)
+  assert.equal(
+    await actor.field('slug').getAttribute('placeholder'),
+    'spacer-po-parku',
+  )
   await actor.fill('slug', 'invalid/path')
   await actor.save()
   await actor.command('prepare', 422)

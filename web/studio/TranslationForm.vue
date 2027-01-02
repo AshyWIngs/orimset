@@ -38,7 +38,7 @@ const slugPath = computed(() => {
     value.includes('/') ||
     !value.isWellFormed()
   ) {
-    return address(props.collection, props.locale, example.value)
+    return
   }
   return address(props.collection, props.locale, value)
 })
