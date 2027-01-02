@@ -478,7 +478,10 @@ portal_checkpoint outage
 start_db
 finish_fixtures
 editor_token | cmp -s "$scratch/token" -
+expect_messages login ru L
+workspace SAE
 echo 'Studio editor session retained after PostgreSQL restart'
+echo 'Studio login and editor catalogs matched after restart'
 consumer switched
 finish_portal
 kill -TERM "$edge_pid"

@@ -88,12 +88,11 @@ to Go on a separate socket. Lists use `/records/<collection>`. Create with
 The browser keeps edits in memory. Saving a draft writes all edited languages
 together. Readiness and publication apply to the selected translation only.
 
-This branch still requires the login and workspace message endpoints.
-Until the generated client includes them, the unmodified preview shows the
-unavailable state. Only `make studio-ui` supplies test messages for these two
-reads. It uses real sessions, permissions, editorial commands and public reads.
-The test creates a separate disposable database and launches isolated Chromium
-contexts. The test certificate is accepted only in those local contexts.
+The generated Studio client reads sign-in and workspace messages over HTTPS.
+The server selects workspace messages using the current session and grants.
+`make studio-ui` runs the same application against a disposable database with
+isolated Chromium contexts. The test certificate is accepted only in those
+local contexts.
 
 ### Studio SDK
 

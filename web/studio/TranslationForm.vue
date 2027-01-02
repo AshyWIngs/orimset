@@ -12,6 +12,7 @@ const props = defineProps<{
   field?: CreateRecordErrors[422]
   message: string
   disabled: boolean
+  readonly: boolean
 }>()
 const slug = defineModel<string>('slug', { required: true })
 const values = defineModel<Map<string, string>>('values', { required: true })
@@ -19,6 +20,7 @@ const { t } = useStudio()
 const invalid = computed(() =>
   props.field?.locale === props.locale ? props.field.key : undefined,
 )
+const example = 'spacer-nad-wisla'
 const emptySlug = computed(
   () => props.collection === 'articles' && !slug.value.trim(),
 )
@@ -39,11 +41,11 @@ const slugPath = computed(() => {
   return address(props.collection, props.locale, value)
 })
 const slugDescription = computed(() => {
-  const ids = []
+  const ids = ['slug-example']
   if (invalid.value === 'slug') ids.push('slug-error')
   if (emptySlug.value) ids.push('slug-empty')
   if (slugPath.value) ids.push('slug-path')
-  return ids.join(' ') || undefined
+  return ids.join(' ')
 })
 
 function update(key: string, event: globalThis.Event) {
@@ -68,9 +70,23 @@ function update(key: string, event: globalThis.Event) {
         aria-labelledby="slug-label"
         class="om-field"
         :disabled="disabled"
+        :readonly="readonly"
         :aria-invalid="invalid === 'slug'"
         :aria-describedby="slugDescription"
       />
+      <span
+        id="slug-example"
+        class="om-meta"
+      >
+        <code>{{ example }}</code>
+        <template v-if="collection === 'articles'">
+          →
+          <code
+            >{{ address(collection, locale, '')
+            }}<strong>{{ example }}</strong></code
+          >
+        </template>
+      </span>
       <span
         v-if="invalid === 'slug'"
         role="alert"
@@ -120,6 +136,7 @@ function update(key: string, event: globalThis.Event) {
         :value="values.get(spec.key)"
         :rows="spec.key === 'body' ? 10 : 3"
         :disabled="disabled"
+        :readonly="readonly"
         :aria-invalid="invalid === spec.key"
         :aria-describedby="
           invalid === spec.key ? 'field-error-' + index : undefined

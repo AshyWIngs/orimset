@@ -185,7 +185,7 @@ function submit() {
       </section>
     </template>
     <form
-      v-else-if="guest && !retry"
+      v-else-if="guest && !retry && !busy"
       class="om-stack studio-panel studio-login"
       @submit.prevent="submit"
     >

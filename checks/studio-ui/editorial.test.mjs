@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { env } from 'node:process'
 import { test } from 'node:test'
 import { bounded, launchPortal } from '../portal/recovery.test.mjs'
+import { accessChanges, catalogs, logoutLock } from './access.mjs'
+import { creationRecovery, modelChange } from './reconcile.mjs'
 import { staffBrowser, sql } from './browser.mjs'
 import { isolation, readers, slug, original, updated } from './visitor.mjs'
 
@@ -301,13 +303,22 @@ async function errors(actor) {
   assert.equal(await actor.field('slug').getAttribute('placeholder'), null)
   assert.equal(
     await actor.field('slug').getAttribute('aria-describedby'),
-    'slug-error slug-empty',
+    'slug-example slug-error slug-empty',
   )
   await actor.fill('slug', 'invalid/path')
   assert.ok(await actor.action('prepare').isDisabled())
   await actor.save()
   await actor.command('prepare', 422)
   await invalid('slug')
+  assert.ok(
+    (await actor.field('slug').getAttribute('aria-describedby')).includes(
+      'slug-example',
+    ),
+  )
+  await actor.page
+    .locator('#slug-example')
+    .filter({ hasText: '/pl/articles/' })
+    .waitFor()
   await actor.fill('slug', 'wiosna')
   await actor.save()
   await actor.command('prepare', 422)
@@ -375,40 +386,6 @@ async function disabled(actor, id, first, second) {
   assert.equal(await actor.field('title').inputValue(), english)
 }
 
-async function interruptedCreation(actor) {
-  await actor.click('create')
-  await actor.fill('title', 'Drugi spacer')
-  await actor.fill('slug', 'spacer')
-  const before = Number(audit())
-  await actor.page.route(
-    '**/articles/records',
-    async (route) => {
-      assert.equal(route.request().method(), 'POST')
-      await route.fetch()
-      await route.abort()
-    },
-    { times: 1 },
-  )
-  await actor.click('save')
-  await actor.action('reload').waitFor()
-  sql('REVOKE SELECT ON content.records FROM studio_api')
-  await actor.click('reload')
-  await actor.text('Сервис временно недоступен.')
-  assert.ok(await actor.action('stay').isDisabled())
-  assert.ok(await actor.action('save').isDisabled())
-  sql('GRANT SELECT ON content.records TO studio_api')
-  await actor.click('retry')
-  const row = actor.page.locator('article').filter({ hasText: 'spacer' })
-  await row.locator('button').click()
-  await actor.page.getByText('Drugi spacer', { exact: true }).first().waitFor()
-  await actor.click('stay')
-  assert.equal(await actor.field('title').inputValue(), 'Drugi spacer')
-  assert.equal(Number(audit()), before + 1)
-  await actor.page.goBack()
-  await actor.click('discard')
-  await actor.action('create').waitFor()
-}
-
 // Delay an actual authorized response until the other action has completed.
 async function holdCard(page) {
   const started = Promise.withResolvers()
@@ -431,7 +408,6 @@ async function revokedWhileLoading(actor, id) {
   const held = await holdCard(actor.page)
   await actor.page.locator('article[data-id="' + id + '"] button').click()
   await bounded(held.started, 6000, 'Expected a pending record read')
-  actor.groups = 'S'
   sql("DELETE FROM studio.assignments WHERE login_name='editor'")
   try {
     await actor.page.evaluate(() =>
@@ -471,22 +447,19 @@ async function permissionChange(publisher) {
   await publisher.fill('title', 'Moja wersja')
   await publisher.tab(en)
   await publisher.fill('title', 'My version')
-  publisher.groups = 'SAE'
   sql(
     "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'",
   )
-  await publisher.page.evaluate(() =>
-    globalThis.dispatchEvent(new globalThis.Event('focus')),
-  )
-  await publisher.text('Права доступа изменились.')
+  await publisher.language(en)
+  assert.equal(await publisher.action('publish').count(), 0)
   assert.equal(await publisher.field('title').inputValue(), 'My version')
   await publisher.tab(pl)
   assert.equal(await publisher.field('title').inputValue(), 'Moja wersja')
   assert.ok(await publisher.action('save').isEnabled())
+  await publisher.language('ru')
   await publisher.click('back')
   await publisher.click('discard')
   await publisher.action('create').waitFor()
-  publisher.groups = 'SAEP'
   sql(
     "UPDATE studio.assignments SET role_key='publisher' WHERE login_name='publisher'",
   )
@@ -513,7 +486,7 @@ async function deniedLogout(actor) {
   assert.equal(await actor.action('login').count(), 0)
 }
 
-async function revoked(editor, publisher, id) {
+async function revoked(editor, publisher, id, staff) {
   await editor.tab(pl)
   await prepare(editor)
   await publisher.visit()
@@ -521,7 +494,6 @@ async function revoked(editor, publisher, id) {
   await publisher.open(id)
   await publisher.tab(pl)
   await publisher.click('publish')
-  publisher.groups = 'S'
   sql("DELETE FROM studio.assignments WHERE login_name='publisher'")
   await publisher.command('confirm', 403)
   await publisher.text('Нет доступных коллекций.')
@@ -537,8 +509,15 @@ async function revoked(editor, publisher, id) {
   await publisher.page.goBack()
   assert.equal(await publisher.field('title').count(), 0)
   await editor.fill('title', 'Tylko dla redakcji')
-  sql("DELETE FROM studio.sessions WHERE login_name='editor'")
+  const peer = await staff('editor', editor)
+  await peer.visit(env.STUDIO_URL)
+  await peer.list()
+  await peer.open(id)
+  sql(`UPDATE studio.sessions SET expires_at=now()-interval '1 second'
+        WHERE login_name='editor'`)
   await editor.command('save', 401)
+  await peer.action('login').waitFor()
+  assert.equal(await peer.field('title').count(), 0)
   await editor.action('login').waitFor()
   assert.equal(await editor.field('title').count(), 0)
 }
@@ -558,7 +537,9 @@ test(
     const editor = await staff()
     const publisher = await staff('publisher')
     const other = await staff()
+    await catalogs(editor)
     await signIn(editor)
+    await logoutLock(editor)
     await listErrors(editor)
     const id = await create(editor)
     await read()
@@ -569,10 +550,12 @@ test(
     await disabled(editor, id, pl, en)
     await disabled(editor, id, en, pl)
     await other.click('back')
-    await interruptedCreation(other)
+    await modelChange(editor)
+    await accessChanges(staff, id)
+    await creationRecovery(other)
     await pagination(other)
     await revokedWhileLoading(other, id)
-    await revoked(editor, publisher, id)
+    await revoked(editor, publisher, id, staff)
     await read(updated, 2)
     await check()
   },

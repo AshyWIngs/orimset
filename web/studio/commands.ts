@@ -15,7 +15,7 @@ import type {
   CreateRecordErrors,
 } from '../../sdk/studio/generated'
 import { Failure, commandHeaders, read, statusOf } from './api'
-import type { Drafts, Snapshot } from './drafts'
+import { compatible, type Drafts, type Snapshot } from './drafts'
 import type { navigation } from './navigation'
 import { useStudio } from './session'
 
@@ -44,6 +44,25 @@ function issue(error: unknown, writing: boolean) {
   return writing ? 'unknown' : 'unavailable'
 }
 
+function permissions(context: Context, studio: ReturnType<typeof useStudio>) {
+  const allowed = computed(
+    () =>
+      !!studio.t('admin.publish.action') &&
+      context.actor.permissions.some(
+        (p) => p.action === 'publish' && p.collection === context.collection,
+      ),
+  )
+  const active = () =>
+    studio.user.value?.csrfToken === context.actor.csrfToken &&
+    studio.collections.value.includes(context.collection) &&
+    !disposed
+  let disposed = false
+  onUnmounted(() => {
+    disposed = true
+  })
+  return { active, allowed }
+}
+
 function requestState(context: Context, form: Drafts) {
   const studio = useStudio()
   const busy = ref(false)
@@ -57,30 +76,37 @@ function requestState(context: Context, form: Drafts) {
     { flush: 'sync' },
   )
   const field = shallowRef<FieldError>()
+  const verifying = shallowRef<{
+    result: RecordVersion | Published
+    action: Action
+    locale: string
+  }>()
+  const model = computed(() => {
+    const original = form.source.value?.model
+    const latest = studio.model.value
+    if (!original || !latest || compatible(original, latest)) return latest
+    return original
+  })
+  watch(studio.model, (latest) => {
+    if (!latest || latest === model.value || verifying.value) return
+    if (problem.value === 'unknown') return
+    clear()
+    problem.value = 'modelConflict'
+  })
   const problemText = computed(() => {
     const prefix = ['invalid', 'unavailable'].includes(problem.value)
       ? 'ui.'
       : 'admin.editor.'
     return studio.t(prefix + problem.value)
   })
-  const needsComparison = computed(() =>
-    ['revisionConflict', 'modelConflict', 'notReady', 'unknown'].includes(
-      problem.value,
-    ),
-  )
-  const allowed = computed(
+  const needsComparison = computed(
     () =>
-      !!studio.t('admin.publish.action') &&
-      context.actor.permissions.some(
-        (p) => p.action === 'publish' && p.collection === context.collection,
+      !!verifying.value ||
+      ['revisionConflict', 'modelConflict', 'notReady', 'unknown'].includes(
+        problem.value,
       ),
   )
-  const active = () =>
-    studio.user.value?.csrfToken === context.actor.csrfToken && !disposed
-  let disposed = false
-  onUnmounted(() => {
-    disposed = true
-  })
+  const { active, allowed } = permissions(context, studio)
   function clear() {
     field.value = undefined
     success.value = ''
@@ -107,6 +133,8 @@ function requestState(context: Context, form: Drafts) {
     success,
     field,
     problemText,
+    verifying,
+    model,
     needsComparison,
     allowed,
     clear,
@@ -161,79 +189,135 @@ function queries(context: Context, form: Drafts, state: State) {
 }
 type Queries = ReturnType<typeof queries>
 
+function lookup(context: Context, state: State, query: Queries) {
+  const comparison = shallowRef<Snapshot>()
+  const candidate = shallowRef<Snapshot>()
+  const readError = ref('')
+  const lookupReady = ref(false)
+  const uncertainCreate = computed(
+    () => state.problem.value === 'unknown' && !context.id,
+  )
+  const blocked = computed(() => state.busy.value || state.studio.busy.value)
+  const canKeep = computed(
+    () => !blocked.value && (!uncertainCreate.value || lookupReady.value),
+  )
+  let sequence = 0
+  function reset() {
+    comparison.value = undefined
+    readError.value = ''
+    setAvailable(false)
+  }
+  function setAvailable(loaded: boolean) {
+    lookupReady.value = loaded
+    candidate.value = undefined
+    readError.value = ''
+    sequence++
+    state.busy.value = false
+  }
+  watch(state.studio.locale, reset)
+  async function inspect(id?: string) {
+    if (state.studio.busy.value) return
+    const ticket = ++sequence
+    state.busy.value = true
+    readError.value = ''
+    candidate.value = undefined
+    try {
+      const snapshot = await query.fetchSnapshot(id)
+      if (ticket !== sequence || !state.active()) return
+      if (id) candidate.value = snapshot
+      else comparison.value = snapshot
+    } catch (error) {
+      if (ticket !== sequence || !state.active()) return
+      if (!state.studio.denied(error, context.actor))
+        readError.value =
+          statusOf(error) === 404 ? 'admin.editor.missing' : 'ui.unavailable'
+    } finally {
+      if (ticket === sequence) state.busy.value = false
+    }
+  }
+  function compare() {
+    if (blocked.value) return
+    reset()
+    return inspect()
+  }
+  return {
+    comparison,
+    candidate,
+    canKeep,
+    blocked,
+    reset,
+    lookupReady,
+    uncertainCreate,
+    readError,
+    compare,
+    inspect,
+    setAvailable,
+  }
+}
+
 function reconciliation(
   context: Context,
   form: Drafts,
   state: State,
   query: Queries,
+  saved: ReturnType<typeof navigation>['saved'],
 ) {
-  const comparison = shallowRef<Snapshot>()
-  const unavailable = ref(false)
-  const lookupReady = ref(false)
-  const uncertainCreate = computed(
-    () => state.problem.value === 'unknown' && !context.id,
-  )
-  const canKeep = computed(
-    () =>
-      !state.busy.value &&
-      !state.studio.busy.value &&
-      (!uncertainCreate.value || lookupReady.value),
-  )
-  watch(state.studio.locale, () => {
-    comparison.value = undefined
-    unavailable.value = false
-    lookupReady.value = false
-  })
-  function compare() {
-    lookupReady.value = false
-    return inspect()
-  }
-  async function inspect(id?: string) {
-    if (state.busy.value || state.studio.busy.value) return
-    state.busy.value = true
-    unavailable.value = false
-    try {
-      const snapshot = await query.fetchSnapshot(id)
-      if (state.active()) comparison.value = snapshot
-    } catch (error) {
-      if (!state.studio.denied(error, context.actor)) unavailable.value = true
-    } finally {
-      state.busy.value = false
-    }
-  }
+  const search = lookup(context, state, query)
+  const {
+    comparison,
+    candidate,
+    canKeep,
+    blocked,
+    reset,
+    lookupReady,
+    uncertainCreate,
+    readError,
+  } = search
   function accept() {
-    if (!comparison.value || state.studio.busy.value || state.busy.value) return
-    query.useSnapshot(comparison.value)
-    comparison.value = undefined
+    if (!comparison.value || blocked.value) return
+    const snapshot = uncertainCreate.value ? candidate.value : comparison.value
+    if (!snapshot) return
+    if (snapshot.record && !context.id)
+      saved(snapshot.record.pathId ?? snapshot.record.id)
+    query.useSnapshot(snapshot)
+    reset()
   }
-  const unchanged = computed(
-    () =>
-      comparison.value &&
-      comparison.value.record?.revision ===
-        form.source.value?.record?.revision &&
-      comparison.value.model.modelVersion ===
-        form.source.value?.model.modelVersion,
-  )
+  const unchanged = computed(() => {
+    const before = form.source.value
+    const next = comparison.value
+    return (
+      before &&
+      next &&
+      before.record?.revision === next.record?.revision &&
+      compatible(before.model, next.model)
+    )
+  })
   function keep() {
     if (!canKeep.value) return
     if (
-      (unchanged.value || uncertainCreate.value) &&
+      unchanged.value &&
+      !uncertainCreate.value &&
       state.problem.value === 'unknown'
     )
       state.clear()
-    comparison.value = undefined
+    reset()
   }
-  return {
-    comparison,
-    compare,
-    inspect,
-    accept,
-    keep,
-    unavailable,
-    lookupReady,
-    uncertainCreate,
-    canKeep,
+  const canRecreate = computed(
+    () =>
+      !!(
+        uncertainCreate.value &&
+        unchanged.value &&
+        lookupReady.value &&
+        !candidate.value &&
+        !readError.value
+      ),
+  )
+  function recreate() {
+    if (!canRecreate.value || blocked.value) return
+    state.clear()
+    reset()
   }
+  return { ...search, accept, keep, canRecreate, recreate }
 }
 
 function write(
@@ -313,22 +397,20 @@ function checkPublication(
   }
 }
 
-export function commands(
-  context: Context,
-  form: Drafts,
-  saved: ReturnType<typeof navigation>['saved'],
-) {
-  const state = requestState(context, form)
-  const query = queries(context, form, state)
-  const recovery = reconciliation(context, form, state, query)
+function publicationReview(state: State, form: Drafts, query: Queries) {
   const review = shallowRef<Snapshot>()
-  const released = shallowRef<Published>()
   watch(state.allowed, (allowed) => {
     if (!allowed) review.value = undefined
   })
-  const { busy, active, report, success, needsComparison } = state
+  const { busy, active, report, needsComparison } = state
   async function reviewLatest() {
-    if (busy.value || form.dirty.value || !state.allowed.value) return
+    if (
+      busy.value ||
+      needsComparison.value ||
+      form.dirty.value ||
+      !state.allowed.value
+    )
+      return
     busy.value = true
     state.clear()
     try {
@@ -346,8 +428,22 @@ export function commands(
       busy.value = false
     }
   }
+  return { review, reviewLatest }
+}
+
+export function commands(
+  context: Context,
+  form: Drafts,
+  saved: ReturnType<typeof navigation>['saved'],
+) {
+  const state = requestState(context, form)
+  const query = queries(context, form, state)
+  const { review, reviewLatest } = publicationReview(state, form, query)
+  const { busy, active, report, success, needsComparison } = state
+  const blocked = () => busy.value || state.studio.busy.value || !active()
+  const released = shallowRef<Published>()
   function pending(action: Action) {
-    if (!active() || busy.value || needsComparison.value) return
+    if (blocked() || needsComparison.value) return
     if ((action === 'save') !== form.dirty.value) return
     if (action !== 'publish') return form.source.value
     return state.allowed.value ? review.value : undefined
@@ -362,11 +458,26 @@ export function commands(
     try {
       const result = await write(context, form, action, source)
       if (!active()) return
-      const id = result.pathId ?? result.id
-      if (!source.record) saved(id)
-      const snapshot = await query.fetchSnapshot(id)
+      state.verifying.value = { result, action, locale: form.active.value }
+      if (!source.record) saved(result.pathId ?? result.id)
+    } catch (error) {
+      report(error, true)
+      busy.value = false
+      return
+    }
+    await verify()
+  }
+  async function verify() {
+    const pending = state.verifying.value
+    if (!pending) return
+    busy.value = true
+    state.clear()
+    const { result, action, locale } = pending
+    try {
+      const snapshot = await query.fetchSnapshot(result.pathId ?? result.id)
       if (!active()) return
-      checkResult(snapshot, result, action, form.active.value)
+      state.verifying.value = undefined
+      checkResult(snapshot, result, action, locale)
       query.useSnapshot(snapshot)
       if (published(result)) {
         released.value = result
@@ -375,15 +486,20 @@ export function commands(
         success.value =
           action === 'save' ? 'admin.editor.saved' : 'admin.editor.ready'
     } catch (error) {
-      report(error, true)
+      report(error, !state.verifying.value)
     } finally {
       busy.value = false
     }
   }
+  function retry() {
+    if (blocked()) return
+    if (state.verifying.value) return verify()
+    return query.load()
+  }
   return {
     ...state,
-    ...recovery,
-    load: query.load,
+    ...reconciliation(context, form, state, query, saved),
+    retry,
     review,
     reviewLatest,
     released,

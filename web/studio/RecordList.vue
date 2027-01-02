@@ -130,12 +130,13 @@ onUnmounted(() => {
   <section class="om-stack">
     <div class="om-row studio-between">
       <div>
-        <h1
+        <component
+          :is="lookup ? 'h3' : 'h1'"
           ref="heading"
           tabindex="-1"
         >
           {{ collectionName(collection) }} · {{ t('admin.list.records') }}
-        </h1>
+        </component>
         <output
           class="om-meta"
           v-if="!error"

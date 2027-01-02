@@ -6,8 +6,7 @@ import { commands } from './commands'
 import RecordHeading from './RecordHeading.vue'
 import RecordPreview from './RecordPreview.vue'
 import TranslationForm from './TranslationForm.vue'
-import RecordList from './RecordList.vue'
-import type { ListPosition } from './navigation'
+import RecordComparison from './RecordComparison.vue'
 
 const props = defineProps<{
   collection: string
@@ -23,6 +22,9 @@ const emit = defineEmits<{
 }>()
 const form = drafts(props.initialLocale)
 const { source, active, selected, current, dirty, locales, translation } = form
+const actions = commands(props, form, (id) => {
+  emit('saved', id)
+})
 const {
   studio,
   busy,
@@ -32,37 +34,30 @@ const {
   problemText,
   field,
   needsComparison,
-  unavailable,
-  load,
+  readError,
+  verifying,
+  model,
+  retry,
   review,
   reviewLatest,
   released,
   commit,
   comparison,
   compare,
-  lookupReady,
-  uncertainCreate,
-  canKeep,
-  inspect,
-  accept,
-  keep,
   clear,
-} = commands(props, form, (id) => {
-  emit('saved', id)
-})
-const { t, language, model } = studio
+} = actions
+const { t, language } = studio
 const blocked = computed(() => busy.value || studio.busy.value)
 const disabled = computed(() => blocked.value || needsComparison.value)
 const dialog = ref<globalThis.HTMLDialogElement>()
 const feedback = ref<globalThis.HTMLElement>()
 const panel = ref<globalThis.HTMLElement>()
 const publishButton = ref<globalThis.HTMLButtonElement>()
-const lookup = ref<ListPosition>({ locale: '', state: '', offset: 0 })
 const editor = ref<globalThis.HTMLElement>()
-const serverHeading = ref<globalThis.HTMLElement>()
-watch(serverHeading, async (heading) => {
+watch(comparison, async (snapshot) => {
+  if (snapshot) return
   await nextTick()
-  const target = heading ?? feedback.value ?? editor.value?.querySelector('h1')
+  const target = feedback.value ?? editor.value?.querySelector('h1')
   target?.focus({ preventScroll: true })
   target?.scrollIntoView({ block: 'center' })
 })
@@ -78,8 +73,9 @@ function status(code: string) {
   if (changed(code)) return t('admin.editor.unsaved')
   const item = translation(code)
   if (item) return t('admin.editor.' + item.state)
-  if (!form.forms.has(code)) return t('admin.editor.add')
-  return source.value?.record ? '' : t('admin.editor.new')
+  if (source.value?.record || !form.forms.has(code))
+    return t('admin.editor.add')
+  return t('admin.editor.new')
 }
 function edited() {
   if (!needsComparison.value) clear()
@@ -168,20 +164,20 @@ watch([problem, success], async ([error, done]) => {
         {{ problemText }}
       </p>
       <div
-        v-if="!source || needsComparison"
+        v-if="!comparison && (!source || needsComparison)"
         class="om-row"
       >
         <button
-          v-if="!source"
+          v-if="!source || verifying"
           class="om-button"
           data-action="retry"
           :disabled="blocked"
-          @click="load"
+          @click="retry"
         >
           {{ t('ui.retry') }}
         </button>
         <button
-          v-else-if="!comparison"
+          v-else
           class="om-button"
           data-action="reload"
           :disabled="blocked"
@@ -190,57 +186,20 @@ watch([problem, success], async ([error, done]) => {
           {{ t('admin.editor.reload') }}
         </button>
         <p
-          v-if="unavailable"
+          v-if="readError"
           role="alert"
           class="om-error"
         >
-          {{ t('ui.unavailable') }}
+          {{ t(readError) }}
         </p>
       </div>
-      <section
+      <RecordComparison
         v-if="comparison"
-        class="om-stack"
-      >
-        <h2
-          ref="serverHeading"
-          tabindex="-1"
-        >
-          {{ t('admin.editor.reload') }}
-        </h2>
-        <RecordList
-          v-if="uncertainCreate"
-          v-model:position="lookup"
-          :actor="actor"
-          :collection="collection"
-          lookup
-          @available="lookupReady = $event"
-          @open="inspect"
-        />
-        <RecordPreview
-          :collection="collection"
-          v-if="!uncertainCreate || comparison.record"
-          :snapshot="comparison"
-        />
-        <div class="om-row">
-          <button
-            class="om-button"
-            data-action="stay"
-            :disabled="!canKeep"
-            @click="keep"
-          >
-            {{ t('admin.editor.stay') }}
-          </button>
-          <button
-            v-if="!uncertainCreate"
-            class="om-button"
-            data-action="discard"
-            :disabled="blocked"
-            @click="accept"
-          >
-            {{ t('admin.editor.discard') }}
-          </button>
-        </div>
-      </section>
+        :actions="actions"
+        :actor="actor"
+        :collection="collection"
+        :blocked="blocked"
+      />
     </div>
     <template v-if="source && model">
       <fieldset
@@ -252,7 +211,7 @@ watch([problem, success], async ([error, done]) => {
           :key="code"
           class="om-status"
           :data-locale="code"
-          :disabled="busy"
+          :disabled="blocked"
           :aria-current="active === code"
           :data-state="changed(code) ? 'changed' : translation(code)?.state"
           @click="form.select(code)"
@@ -285,7 +244,10 @@ watch([problem, success], async ([error, done]) => {
         </p>
         <template v-if="current">
           <div
-            v-if="selected && selected.state !== 'published'"
+            v-if="
+              selected?.state === 'draft' ||
+              (selected?.state === 'ready' && (allowed || dirty))
+            "
             class="om-row studio-between"
           >
             <p v-if="dirty">{{ t('admin.editor.saveFirst') }}</p>
@@ -322,7 +284,8 @@ watch([problem, success], async ([error, done]) => {
             :model="model"
             :field="field"
             :message="problemText"
-            :disabled="busy"
+            :disabled="blocked"
+            :readonly="!!verifying || problem === 'modelConflict'"
             @input="edited"
           />
         </template>

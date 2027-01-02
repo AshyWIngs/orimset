@@ -20,6 +20,25 @@ export function address(collection: string, locale: string, slug: string) {
   )
 }
 
+// Translated labels may change without affecting the shape of an open draft.
+export function compatible(model: Model, next: Model) {
+  return (
+    model.modelVersion === next.modelVersion &&
+    model.locales.length === next.locales.length &&
+    model.locales.every((code) => next.locales.includes(code)) &&
+    model.fields.length === next.fields.length &&
+    model.fields.every((field, index) => {
+      const other = next.fields[index]
+      return (
+        field.key === other?.key &&
+        field.type === other.type &&
+        field.public === other.public &&
+        field.required === other.required
+      )
+    })
+  )
+}
+
 function difference(locale: string, draft: Draft, before?: Translation) {
   const change: TranslationChange = { locale }
   const fields = Array.from(draft.fields).filter(

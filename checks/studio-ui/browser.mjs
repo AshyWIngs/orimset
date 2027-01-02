@@ -6,7 +6,6 @@ import { env } from 'node:process'
 import { pathToFileURL, URL } from 'node:url'
 import MCR from 'monocart-coverage-reports'
 import { chromium } from 'playwright'
-import { fixtureMessages } from './messages.mjs'
 
 // Only the fixture harness may exercise access changes and incompatible data.
 // Use a private socket and a fixed database. Do not inherit a connection string.
@@ -88,8 +87,10 @@ export async function staffBrowser(t) {
     sourcePath: (path) => path.replace(/^.*?(?=web\/studio\/)/, ''),
     sourceFilter: (path) => include.test(path),
   })
-  async function staff(role = 'editor') {
-    const page = await browser.newPage({ ignoreHTTPSErrors: true })
+  async function staff(role = 'editor', peer) {
+    const page = peer
+      ? await peer.page.context().newPage()
+      : await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage()
     page.setDefaultTimeout(6000)
     page.on('pageerror', (error) => errors.push(error.name))
     page.on('request', (request) => {
@@ -98,7 +99,6 @@ export async function staffBrowser(t) {
     })
     const actor = new Actor(page, role, true)
     actors.push(actor)
-    await fixtureMessages(page, () => actor.groups)
     return actor
   }
   return {
@@ -117,7 +117,6 @@ export class Actor {
     this.entries = []
     this.page = page
     this.role = role
-    this.groups = role === 'publisher' ? 'SAEP' : 'SAE'
   }
   async stopCoverage() {
     if (this.collecting) {
@@ -156,6 +155,9 @@ export class Actor {
   }
   async login() {
     await this.visit(env.STUDIO_URL)
+    await this.authenticate()
+  }
+  async authenticate() {
     await this.fill('login', this.role)
     assert.match(env.STUDIO_FIXTURES, /^\/tmp\/orimset-pg\.[a-zA-Z0-9]+$/)
     assert.ok(['editor', 'publisher'].includes(this.role))

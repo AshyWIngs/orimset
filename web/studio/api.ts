@@ -1,5 +1,9 @@
 import type { CreateRecordErrors, Session } from '../../sdk/studio/generated'
-import { client } from '../../sdk/studio/generated/client.gen'
+import {
+  getLoginMessages,
+  getWorkspaceMessages,
+  type StudioMessages,
+} from '../../sdk/studio/generated'
 
 export class Failure extends Error {
   readonly status: number
@@ -71,23 +75,14 @@ function validMessages(value: unknown): value is Record<string, string> {
   )
 }
 
-// Use the generated transport until the message operations enter the SDK.
-export async function catalog(area: 'login' | 'workspace', locale: string) {
-  const result: unknown = await read(
-    client.get({
-      url: '/api/v1/studio/ui/' + area,
-      query: { locale },
-    }),
-  )
-  if (
-    result &&
-    typeof result === 'object' &&
-    'locale' in result &&
-    result.locale === locale &&
-    'messages' in result &&
-    validMessages(result.messages)
-  ) {
-    return new Map(Object.entries(result.messages))
+export async function catalog(
+  area: 'login' | 'workspace',
+  locale: StudioMessages['locale'],
+) {
+  const load = area === 'login' ? getLoginMessages : getWorkspaceMessages
+  const result = await read(load({ query: { locale } }))
+  if (result?.locale !== locale || !validMessages(result.messages)) {
+    throw new Failure(503)
   }
-  throw new Failure(503)
+  return new Map(Object.entries(result.messages))
 }
