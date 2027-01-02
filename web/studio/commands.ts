@@ -49,6 +49,13 @@ function requestState(context: Context, form: Drafts) {
   const busy = ref(false)
   const problem = ref('')
   const success = ref('')
+  watch(
+    form.active,
+    () => {
+      success.value = ''
+    },
+    { flush: 'sync' },
+  )
   const field = shallowRef<FieldError>()
   const problemText = computed(() => {
     const prefix = ['invalid', 'unavailable'].includes(problem.value)

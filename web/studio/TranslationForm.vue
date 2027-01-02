@@ -7,6 +7,7 @@ import { useStudio } from './session'
 const props = defineProps<{
   collection: string
   locale: string
+  liveSlug?: string
   model: Model
   field?: CreateRecordErrors[422]
   message: string
@@ -24,13 +25,24 @@ const example = computed(() => {
   if (props.locale === 'en') return 'park-walk'
   return '2027-01'
 })
-const showExample = computed(
-  () => example.value && (!slug.value.trim() || invalid.value === 'slug'),
-)
+const slugPath = computed(() => {
+  if (!example.value) return
+  const value = slug.value
+  if (value === props.liveSlug) return
+  if (
+    invalid.value === 'slug' ||
+    !value.trim() ||
+    value.includes('/') ||
+    !value.isWellFormed()
+  ) {
+    return address(props.collection, props.locale, example.value)
+  }
+  return address(props.collection, props.locale, value)
+})
 const slugDescription = computed(() => {
   const ids = []
   if (invalid.value === 'slug') ids.push('slug-error')
-  if (showExample.value) ids.push('slug-example')
+  if (slugPath.value) ids.push('slug-path')
   return ids.join(' ') || undefined
 })
 
@@ -67,13 +79,13 @@ function update(key: string, event: globalThis.Event) {
         class="om-error"
         >{{ message }}</span
       >
-      <span
-        v-if="showExample && example"
-        id="slug-example"
-        class="om-meta"
+      <code
+        v-if="slugPath"
+        id="slug-path"
+        class="studio-path om-meta"
       >
-        {{ address(collection, locale, example) }}
-      </span>
+        {{ slugPath }}
+      </code>
     </label>
     <label
       v-for="(spec, index) in model.fields"

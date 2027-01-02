@@ -198,6 +198,10 @@ button.studio-brand {
 }
 
 @container (width < 18rem) {
+  .om-workspace h1 {
+    font-size: 1.25rem;
+  }
+
   .studio-header,
   .studio-controls,
   .om-translations {

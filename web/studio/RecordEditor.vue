@@ -29,7 +29,6 @@ const {
   forms,
   current,
   dirty,
-  changes,
   locales,
   translation,
   select,
@@ -69,21 +68,21 @@ const feedback = ref<globalThis.HTMLElement>()
 const panel = ref<globalThis.HTMLElement>()
 const publishButton = ref<globalThis.HTMLButtonElement>()
 const lookup = ref<ListPosition>({ locale: '', state: '', offset: 0 })
+const editor = ref<globalThis.HTMLElement>()
 const serverHeading = ref<globalThis.HTMLElement>()
-watch(
-  serverHeading,
-  (heading) => {
-    heading?.focus()
-  },
-  { flush: 'post' },
-)
+watch(serverHeading, async (heading) => {
+  await nextTick()
+  const target = heading ?? feedback.value ?? editor.value?.querySelector('h1')
+  target?.focus({ preventScroll: true })
+  target?.scrollIntoView({ block: 'center' })
+})
 const inlineError = computed(() => {
   const error = field.value
   if (error?.locale !== active.value || !current.value) return false
   return error.key === 'slug' || current.value.fields.has(error.key)
 })
 function changed(code: string) {
-  return changes.value.some((item) => item.locale === code)
+  return form.changes.value.some((item) => item.locale === code)
 }
 function status(code: string) {
   if (changed(code)) return t('admin.editor.unsaved')
@@ -137,7 +136,10 @@ watch([problem, success], async ([error, done]) => {
 </script>
 
 <template>
-  <section class="om-stack">
+  <section
+    ref="editor"
+    class="om-stack"
+  >
     <RecordHeading
       :collection="collection"
       :id="id"
@@ -320,6 +322,7 @@ watch([problem, success], async ([error, done]) => {
           <TranslationForm
             :collection="collection"
             :key="active"
+            :live-slug="selected?.live?.slug"
             v-model:slug="current.slug"
             v-model:values="current.fields"
             :locale="active"

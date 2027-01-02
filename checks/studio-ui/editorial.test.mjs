@@ -79,6 +79,8 @@ async function create(editor) {
   await editor.click('discard')
   await editor.click('create')
   assert.equal(await editor.field('slug').inputValue(), '')
+  await editor.fill('slug', 'Spacer nad Wartą')
+  await editor.text('/pl/articles/Spacer%20nad%20Wart%C4%85')
   await editor.fill('slug', slug)
   await editor.fill('title', original)
   await editor.fill('body', body)
@@ -146,7 +148,12 @@ async function publish(publisher, version) {
 
 async function firstRelease(editor, publisher, id, read) {
   await prepare(editor)
+  const feedback = editor.page.getByRole('status').filter({
+    hasText: 'Готов к публикации',
+  })
+  await feedback.waitFor()
   await editor.tab(en)
+  await feedback.waitFor({ state: 'hidden' })
   await editor.fill('summary', 'Incomplete')
   await editor.save()
   await editor.click('back')
@@ -208,6 +215,7 @@ async function stale(editor, other, id) {
   await other.page.getByText(updated, { exact: false }).first().waitFor()
   assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
   await other.click('stay')
+  await other.page.locator(':focus > [role=alert]').waitFor()
   await retryLanguage(other)
   await other.click('reload')
   await other.page
@@ -215,6 +223,7 @@ async function stale(editor, other, id) {
     .filter({ hasText: updated })
     .waitFor()
   await other.click('discard')
+  await other.page.locator('h1:focus').waitFor()
   await other.page
     .locator('label')
     .filter({ hasText: 'Tytuł' })
