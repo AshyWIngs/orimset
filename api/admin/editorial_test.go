@@ -112,6 +112,35 @@ func TestIncompatibleEditsStayReadOnly(t *testing.T) {
 	}
 }
 
+func TestDisabledTranslation(t *testing.T) {
+	model := textModel()
+	en := draft{Translation: Translation{Locale: "en", ModelVersion: &model.Version}}
+	edits := []byte(`{"title":"Orchard at dawn"}`)
+	if err := en.restore(model, articles, edits, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if en.Editable || en.Fields != nil {
+		t.Fatal("a disabled translation must be read-only with null fields")
+	}
+	change := TranslationChange{Locale: en.Locale}
+	for _, tc := range []struct {
+		name    string
+		changes []TranslationChange
+		want    error
+	}{
+		{"existing", []TranslationChange{change}, modelConflict},
+		{"duplicate", []TranslationChange{change, change}, invalid},
+		{"new", []TranslationChange{{Locale: "fr"}}, invalid},
+	} {
+		c := command{
+			name: actionUpdate, model: model, drafts: []draft{en}, changes: tc.changes,
+		}
+		if err := c.apply(t.Context(), nil); !errors.Is(err, tc.want) {
+			t.Errorf("%s: got %v, want %v", tc.name, err, tc.want)
+		}
+	}
+}
+
 func TestTranslationFieldsJSON(t *testing.T) {
 	for _, tc := range []struct {
 		fields TranslationFields

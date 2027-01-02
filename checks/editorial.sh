@@ -310,6 +310,47 @@ SQL
         AND collection_key IN ('french','empty')"
 }
 
+check_disabled_language() {
+    local id record changes
+    local version='"modelVersion":1,"expectedRevision":1'
+    local pl='{"locale":"pl","fields":{"title":"Nowy tytuł"}}'
+    local en='{"locale":"en","fields":{"title":"Edited"}}'
+    expect_command 201 red1 POST "$records" '{"modelVersion":1,"translations":[
+        {"locale":"pl","fields":{"title":"Tytuł"}},
+        {"locale":"en","slug":"original","fields":{"title":"Original"}}]}'
+    id=$(jq -er '.id' "$scratch/result")
+    [[ $id =~ ^[a-zA-Z0-9_-]+$ ]]
+    record="$records/$id"
+    sql -c "DELETE FROM content.locales WHERE collection_key='articles' AND language_code='en'"
+    edge_request -f -b "$scratch/red1.jar" "$record" | jq -e '
+        .revision==1 and .model.modelVersion==1 and .model.locales==["pl"] and
+        any(.translations[]; .locale=="en" and .editable==false and
+            has("fields") and .fields==null)' >/dev/null
+    editorial_snapshot > "$scratch/before-disabled"
+    for changes in "$en" "$pl,$en"; do
+        expect_command 409 red1 PATCH "$record" "{${version},\"translations\":[$changes]}"
+        jq -e '. == {code:"model_conflict"}' "$scratch/result" >/dev/null
+    done
+    expect_command 409 red1 POST "$record/translations/en/ready" "{$version}"
+    jq -e '. == {code:"model_conflict"}' "$scratch/result" >/dev/null
+    expect_command 409 pub1 POST "$record/translations/en/publish" "{${version},\"slug\":\"original\"}"
+    jq -e '. == {code:"model_conflict"}' "$scratch/result" >/dev/null
+    for changes in '{"locale":"fr"}' "$pl,$pl"; do
+        expect_command 400 red1 PATCH "$record" "{${version},\"translations\":[$changes]}"
+        jq -e '. == {code:"invalid_request"}' "$scratch/result" >/dev/null
+    done
+    editorial_snapshot | cmp "$scratch/before-disabled" -
+
+    expect_command 200 red1 PATCH "$record" "{${version},\"translations\":[$pl]}"
+    sql -c "INSERT INTO content.locales VALUES ('articles','en')"
+    edge_request -f -b "$scratch/red2.jar" "$record" | jq -e '
+        .revision==2 and any(.translations[]; .locale=="pl" and .fields.title=="Nowy tytuł") and
+        any(.translations[]; .locale=="en" and .fields.title=="Original")' >/dev/null
+    [[ $(sql -c "SELECT languages FROM studio.editorial_audit
+        WHERE record_id='$id' AND new_revision=2 AND command_name='update'") == '{pl}' ]]
+    echo 'Studio rejected disabled English atomically and saved Polish alone'
+}
+
 check_release_number() {
     local path="$records/harvest/translations/pl"
     sql -1 <<'SQL'
@@ -417,6 +458,7 @@ editorial_checks() (
     check_editorial_audit
     check_address_size
     check_material_languages
+    check_disabled_language
     check_release_number
     echo 'Studio concurrent writes, publication, rollback and audit verified'
 )

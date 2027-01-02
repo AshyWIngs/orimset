@@ -175,6 +175,15 @@ INSERT INTO studio.editorial_audit (
 func (c *command) apply(ctx context.Context, tx pgx.Tx) error {
 	switch c.name {
 	case actionCreate, actionUpdate:
+		// Duplicate locales invalidate the request even if a draft is read-only.
+		seen := make(map[string]bool, len(c.changes))
+		for _, change := range c.changes {
+			if seen[change.Locale] {
+				return invalid
+			}
+			seen[change.Locale] = true
+			c.languages = append(c.languages, change.Locale)
+		}
 		for _, change := range c.changes {
 			if err := c.save(ctx, tx, change); err != nil {
 				return err
@@ -203,13 +212,11 @@ func (c *command) find(locale string) *draft {
 }
 
 func (c *command) save(ctx context.Context, tx pgx.Tx, change TranslationChange) error {
-	if slices.Contains(c.languages, change.Locale) ||
-		!slices.Contains(c.model.Locales, change.Locale) {
-		return invalid
-	}
-	c.languages = append(c.languages, change.Locale)
 	d := c.find(change.Locale)
 	if d == nil {
+		if !slices.Contains(c.model.Locales, change.Locale) {
+			return invalid
+		}
 		c.drafts = append(c.drafts, draft{
 			id: rand.Text(),
 			Translation: Translation{
