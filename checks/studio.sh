@@ -3,6 +3,8 @@
 # to build tools, the server, Caddy or its logs.
 set -euo pipefail
 
+source checks/editorial.sh
+
 readonly -a status_only=(-o /dev/null -w '%{http_code}')
 
 with_credentials() {
@@ -82,8 +84,7 @@ check_hosts() {
         "$API_URL/api/v1/studio/csrf") == 421 ]]
     [[ $(curl --noproxy '*' -sS "${status_only[@]}" \
         "$API_URL/api/v1/studio/csrf") == 404 ]]
-    jq -e '.paths | keys == ["/api/v1/studio/csrf","/api/v1/studio/session"]' \
-        "$scratch/studio.json" >/dev/null
+    check_studio_contract
     if grep -Eri 'studio|csrf|admin\.|password|set-cookie' \
         "$scratch/public.json" sdk/public/generated > /dev/null; then
         echo 'Private surface in public contract' >&2
@@ -95,6 +96,27 @@ studio_consumer() {
     local scenario=$1
     SCENARIO="$scenario" NODE_EXTRA_CA_CERTS="$EDGE_CERT" \
         with_credentials node --test sdk/studio/consumer/session.test.ts
+    if [[ $scenario == initial ]]; then
+        # Record IDs predating Studio need not be URL segments.
+        sql -1 <<'SQL'
+INSERT INTO content.records (record_id,collection_key) VALUES
+    ('archive/42','articles'), ('..','articles'), ('~Li4','articles'), ('legacy-draft','articles');
+INSERT INTO content.translations
+    (translation_id,collection_key,record_id,language_code,draft,draft_model_version)
+VALUES
+    ('legacy-pl','articles','legacy-draft','pl','{"title":"Żniwa","illustration":{"id":3}}',2),
+    ('legacy-en','articles','legacy-draft','en','{"title":"Neighbour"}',1);
+SQL
+        local legacy="SELECT to_jsonb(t) FROM content.translations t
+            WHERE translation_id IN ('tr_203','legacy-pl') ORDER BY translation_id"
+        sql -c "$legacy" > "$scratch/legacy"
+        NODE_EXTRA_CA_CERTS="$EDGE_CERT" with_credentials node --test \
+            sdk/studio/consumer/editorial.test.ts
+        sql -c "$legacy" | cmp "$scratch/legacy" -
+        [[ $(sql -c "SELECT languages FROM studio.editorial_audit
+            WHERE record_id IN ('r_102','legacy-draft')") == '{en}' ]]
+        editorial_checks
+    fi
 }
 
 sign_in() {
@@ -119,17 +141,22 @@ check_revocation() {
     sign_in editor
     [[ $(edge_request -b "$scratch/previous" "${status_only[@]}" \
         "$STUDIO_URL/api/v1/studio/session") == 401 ]]
-    session -f -o /dev/null
+    session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
     sql -c "UPDATE studio.sessions SET expires_at=now()-interval '1 second'
         WHERE login_name='editor'"
+    expect_denied_editorial 401
     [[ $(session "${status_only[@]}") == 401 ]]
     sign_in publisher
+    session -f | jq -er '"X-CSRF-Token: " + .csrfToken' > "$scratch/token"
     session -f | jq -e 'any(.permissions[]; .action=="publish")' >/dev/null
     sql -c "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'"
     session -f | jq -e '.permissions == [{"collection":"articles","action":"edit"}]' >/dev/null
+    check_demoted_publisher
     sql -c "DELETE FROM studio.assignments WHERE login_name='publisher'"
+    expect_denied_editorial 403
     session -f | jq -e '.permissions == []' >/dev/null
     sql -c "DELETE FROM studio.sessions WHERE login_name='publisher'"
+    expect_denied_editorial 401
     [[ $(session "${status_only[@]}") == 401 ]]
 }
 
@@ -137,5 +164,8 @@ check_outage() {
     [[ $(session "${status_only[@]}") == 503 ]]
     [[ $(session -X DELETE -H "@$scratch/token" -H "Origin: $STUDIO_URL" \
         "${status_only[@]}") == 503 ]]
-    studio_consumer outage
+    expect_denied_editorial 503
+    local cookie
+    cookie=$(awk '$6=="__Host-studio-session" {print $6 "=" $7}' "$scratch/cookies")
+    STUDIO_SESSION_COOKIE="$cookie" studio_consumer outage
 }

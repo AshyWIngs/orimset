@@ -18,6 +18,7 @@ import (
 )
 
 const (
+	sessionScheme     = "session"
 	contentType       = "Content-Type"
 	csrfHeader        = "X-CSRF-Token"
 	sessionPath       = "/api/v1/studio/session"
@@ -96,8 +97,8 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 	router := http.NewServeMux()
 	api := humago.New(router, cfg)
 	api.OpenAPI().Components.SecuritySchemes = map[string]*huma.SecurityScheme{
-		"challenge": {Type: "apiKey", In: "cookie", Name: challengeName},
-		"session":   {Type: "apiKey", In: "cookie", Name: sessionName},
+		"challenge":   {Type: "apiKey", In: "cookie", Name: challengeName},
+		sessionScheme: {Type: "apiKey", In: "cookie", Name: sessionName},
 	}
 	s := &service{db: db}
 	huma.Register(api, huma.Operation{
@@ -113,7 +114,7 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 		Security:     []map[string][]string{{"challenge": {}}},
 		MaxBodyBytes: 8192,
 	}, s.login)
-	auth := []map[string][]string{{"session": {}}}
+	auth := []map[string][]string{{sessionScheme: {}}}
 	huma.Register(api, huma.Operation{
 		OperationID: "getSession", Method: http.MethodGet, Path: sessionPath,
 		Summary:   "Read the current session and its current permissions",
@@ -126,6 +127,7 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 		Responses:   httperror.Responses(unauthenticated, forbidden, unavailable), Security: auth,
 		DefaultStatus: http.StatusNoContent,
 	}, s.logout)
+	s.registerEditorial(api, authority)
 	docs.Register(router)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -146,6 +148,8 @@ func Handler(db *pgxpool.Pool, authority string) http.Handler {
 				err.Send(w)
 				return
 			}
+			fallthrough
+		default:
 			w = &safeResponse{ResponseWriter: w}
 		}
 		router.ServeHTTP(w, r)
@@ -159,6 +163,12 @@ type safeResponse struct {
 }
 
 func (w *safeResponse) WriteHeader(status int) {
+	// Huma validation errors use problem+json. Only the typed Studio
+	// field error is allowed to pass through with its original status.
+	if status == http.StatusUnprocessableEntity && w.Header().Get(contentType) == jsonType {
+		w.ResponseWriter.WriteHeader(status)
+		return
+	}
 	switch status {
 	case http.StatusBadRequest, http.StatusUnsupportedMediaType, http.StatusRequestEntityTooLarge,
 		http.StatusUnprocessableEntity, http.StatusRequestTimeout:
@@ -186,9 +196,7 @@ func (s *service) guard(r *http.Request, authority string) *httperror.Error {
 	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
 		return nil
 	}
-	header := r.Header
-	if len(header.Values("Origin")) != 1 || header.Get("Origin") != "https://"+authority ||
-		len(header.Values(csrfHeader)) != 1 || header.Get(csrfHeader) == "" {
+	if !validHeaders(r.Header, authority) {
 		return &forbidden
 	}
 	if r.Method == http.MethodPost {
@@ -197,12 +205,21 @@ func (s *service) guard(r *http.Request, authority string) *httperror.Error {
 	return nil
 }
 
+func validHeaders(header http.Header, authority string) bool {
+	return len(header.Values("Origin")) == 1 && header.Get("Origin") == "https://"+authority &&
+		len(header.Values(csrfHeader)) == 1 && header.Get(csrfHeader) != ""
+}
+
 func (s *service) guardLogin(r *http.Request) *httperror.Error {
 	header := r.Header
 	cookies := r.CookiesNamed(challengeName)
 	if len(cookies) != 1 || !s.challenges.consume(cookies[0].Value, header.Get(csrfHeader)) {
 		return &forbidden
 	}
+	return checkJSON(header)
+}
+
+func checkJSON(header http.Header) *httperror.Error {
 	ct, _, err := mime.ParseMediaType(header.Get(contentType))
 	if err != nil || ct != jsonType || len(header.Values(contentType)) != 1 {
 		return &invalid

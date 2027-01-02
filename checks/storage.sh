@@ -15,13 +15,16 @@ reject() {
 [[ $(sql -c "SELECT count(*) FROM pg_class
     WHERE relnamespace = 'content'::regnamespace AND relkind IN ('r','v')
       AND relowner = 'content_owner'::regrole
-      AND obj_description(oid, 'pg_class') IS NOT NULL") == 9 ]]
+      AND obj_description(oid, 'pg_class') IS NOT NULL") == 11 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_constraint
-    WHERE connamespace = 'content'::regnamespace AND contype = 'f' AND convalidated") == 10 ]]
+    WHERE connamespace = 'content'::regnamespace AND contype = 'f' AND convalidated") == 14 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_indexes WHERE schemaname = 'content'
     AND indexname IN ('one_live_address','one_live_translation','one_current_model')
     AND indexdef LIKE 'CREATE UNIQUE INDEX%WHERE%'") == 3 ]]
 
+[[ $(sql -c "SELECT count(*) FROM pg_indexes WHERE
+    (schemaname = 'studio' AND indexname IN ('audit_actor','audit_model'))
+    OR (schemaname = 'content' AND indexname IN ('record_author','draft_model'))") == 4 ]]
 export PGUSER=content_reader
 [[ $(sql -c "SELECT count(*) FROM content.publications") == 3 ]]
 reject 42501 'SELECT draft FROM content.translations'
@@ -49,9 +52,9 @@ reject 23514 "INSERT INTO content.collections VALUES ('.',true)"
 [[ $(sql -c "SELECT count(*) FROM pg_class
     WHERE relnamespace = 'studio'::regnamespace AND relkind = 'r'
       AND relowner = 'content_owner'::regrole
-      AND obj_description(oid, 'pg_class') IS NOT NULL") == 3 ]]
+      AND obj_description(oid, 'pg_class') IS NOT NULL") == 4 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_constraint
-    WHERE connamespace = 'studio'::regnamespace AND contype = 'f' AND convalidated") == 3 ]]
+    WHERE connamespace = 'studio'::regnamespace AND contype = 'f' AND convalidated") == 6 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_indexes WHERE schemaname = 'studio'
     AND indexname IN ('assigned_collection_key','session_account','session_expiry')") == 3 ]]
 [[ $(sql -c "SELECT count(*) FROM pg_attribute WHERE
@@ -65,9 +68,24 @@ export PGUSER=content_reader
 reject 42501 'SELECT * FROM studio.accounts'
 reject 42501 'SELECT * FROM studio.sessions'
 reject 42501 'SELECT * FROM studio.assignments'
+reject 42501 'SELECT * FROM studio.editorial_audit'
+reject 42501 'SELECT * FROM content.field_labels'
+reject 42501 'SELECT * FROM content.locales'
 export PGUSER=studio_api
 reject 42501 'SELECT * FROM content.publications'
-reject 42501 'SELECT * FROM content.translations'
+[[ $(sql -c 'SELECT count(*) FROM content.translations') == 4 ]]
+reject 42501 'UPDATE content.records SET created_by=NULL'
+reject 42501 'UPDATE content.translations SET language_code=language_code'
+reject 42501 'UPDATE content.releases SET slug=slug'
+reject 42501 'UPDATE content.release_fields SET field_value=field_value'
+reject 42501 'DELETE FROM content.releases'
+reject 42501 'DELETE FROM content.translations'
+reject 42501 'UPDATE content.field_labels SET field_label=field_label'
+reject 42501 'SELECT * FROM studio.editorial_audit'
+reject 42501 "UPDATE studio.editorial_audit SET command_name='ready'"
+reject 42501 'INSERT INTO studio.editorial_audit (occurred_at) VALUES (now())'
+reject 42501 'DELETE FROM studio.editorial_audit'
+reject 42501 'TRUNCATE studio.editorial_audit'
 reject 42501 'DELETE FROM studio.accounts'
 reject 42501 'UPDATE studio.assignments SET role_key=role_key'
 reject 42501 'UPDATE studio.sessions SET expires_at=expires_at'

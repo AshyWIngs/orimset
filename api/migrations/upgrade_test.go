@@ -1,11 +1,13 @@
 package migrations
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"os"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/pressly/goose/v3"
 )
 
@@ -47,8 +49,18 @@ func seedPreview(t *testing.T) {
 	}
 }
 
+func checkCanceledUpgrade(t *testing.T) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := Up(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled preflight must stop before migration, got %v", err)
+	}
+}
+
 func TestUpgrade(t *testing.T) {
 	db := upgradeDatabase(t)
+	checkCanceledUpgrade(t)
 	ctx := t.Context()
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, scripts)
 	if err != nil {
@@ -95,20 +107,68 @@ SELECT to_regnamespace('studio') IS NULL
 	}
 	exec("REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA content FROM fixture")
 	exec("REVOKE USAGE ON SCHEMA content FROM fixture")
-	if err = Up(ctx); err != nil {
+	if err = check(ctx, db); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = provider.UpTo(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise Goose directly as well. A catalog change after preflight
+	// must stop v3 before it refreshes either installed definition.
+	exec("ALTER TABLE studio.sessions ADD COLUMN unexpected text")
+	reject()
+	_, err = provider.UpTo(ctx, 3)
+	var failure *pgconn.PgError
+	if !errors.As(err, &failure) || failure.Code != "P0001" {
+		t.Fatalf("expected transactional catalog rejection, got %v", err)
+	}
+	exec("ALTER TABLE studio.sessions DROP COLUMN unexpected")
+	upgradeStudio(t, db, exec, reject)
+}
+
+func upgradeStudio(t *testing.T, db *sql.DB, exec func(string), reject func()) {
+	t.Helper()
+	ctx := t.Context()
+	exec(`
+INSERT INTO studio.accounts VALUES ('writer', repeat('x',16)::bytea, repeat('y',32)::bytea);
+INSERT INTO studio.assignments VALUES ('writer','articles','editor');
+INSERT INTO studio.sessions VALUES (repeat('s',32)::bytea,'writer',now() + '1h');
+INSERT INTO content.collections VALUES ('fr_only',true),('empty',true);
+INSERT INTO content.models VALUES ('fr_only',1,true),('empty',1,true);
+INSERT INTO content.fields VALUES ('fr_only','title',true);
+INSERT INTO content.model_fields VALUES ('fr_only',1,'title',1,'text',true);
+INSERT INTO content.records VALUES ('r_fr','fr_only');
+INSERT INTO content.translations VALUES
+    ('tr_fr','news','r_103','fr','{"title":"Nouvelle"}'),
+    ('tr_fr_only','fr_only','r_fr','fr','{"title":"Brouillon"}');
+`)
+	before := studioSnapshot(t, db)
 	exec("GRANT USAGE ON SCHEMA studio TO studio_api WITH GRANT OPTION")
 	reject()
 	exec("REVOKE GRANT OPTION FOR USAGE ON SCHEMA studio FROM studio_api")
 	exec("ALTER TABLE studio.assignments SET UNLOGGED")
 	reject()
 	exec("ALTER TABLE studio.assignments SET LOGGED")
-	if err = Up(ctx); err != nil {
+	exec("GRANT MAINTAIN ON content.translations TO fixture")
+	reject()
+	exec("REVOKE MAINTAIN ON content.translations FROM fixture")
+	exec("ALTER TABLE content.translations ADD COLUMN unexpected text")
+	reject()
+	exec("ALTER TABLE content.translations DROP COLUMN unexpected")
+	if err := Up(ctx); err != nil {
 		t.Fatal(err)
 	}
+	checkEditorialDefaults(t, db)
+	checkEditorialGrants(exec, reject)
+	if err := Up(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if before != studioSnapshot(t, db) {
+		t.Fatal("upgrade changed drafts, releases, credentials, sessions or assignments")
+	}
+	checkEditorialDefaults(t, db)
 	var preserved bool
-	err = db.QueryRowContext(ctx, `
+	err := db.QueryRowContext(ctx, `
 SELECT to_regnamespace('studio') IS NOT NULL
     AND (SELECT count(*) FROM before_upgrade) = 3
     AND NOT EXISTS (
@@ -118,5 +178,78 @@ SELECT to_regnamespace('studio') IS NOT NULL
     )`).Scan(&preserved)
 	if err != nil || !preserved {
 		t.Fatal("upgrade must preserve all existing publications", err)
+	}
+}
+
+func studioSnapshot(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var result string
+	err := db.QueryRowContext(t.Context(), `
+SELECT jsonb_build_array(
+    (SELECT jsonb_agg(a ORDER BY login_name) FROM studio.accounts a),
+    (SELECT jsonb_agg(s ORDER BY token_digest) FROM studio.sessions s),
+    (SELECT jsonb_agg(g ORDER BY login_name, collection_key) FROM studio.assignments g),
+    (SELECT jsonb_agg(r ORDER BY translation_id, publication_version) FROM content.releases r),
+    (SELECT jsonb_agg(f ORDER BY translation_id, publication_version, field_key)
+        FROM content.release_fields f),
+    (SELECT jsonb_agg(jsonb_build_array(translation_id, collection_key, record_id,
+        language_code, draft) ORDER BY translation_id) FROM content.translations)
+)::text`).Scan(&result)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func checkEditorialGrants(exec func(string), reject func()) {
+	exec("GRANT UPDATE ON studio.editorial_audit TO studio_api")
+	reject()
+	exec("REVOKE UPDATE ON studio.editorial_audit FROM studio_api")
+	exec("GRANT INSERT (occurred_at) ON studio.editorial_audit TO studio_api")
+	reject()
+	exec("REVOKE INSERT (occurred_at) ON studio.editorial_audit FROM studio_api")
+	exec("GRANT UPDATE (created_by) ON content.records TO studio_api")
+	reject()
+	exec("REVOKE UPDATE (created_by) ON content.records FROM studio_api")
+	exec("REVOKE UPDATE (ready_digest) ON content.translations FROM studio_api")
+	reject()
+	exec("GRANT UPDATE (ready_digest) ON content.translations TO studio_api")
+	exec("GRANT MAINTAIN ON content.field_labels TO fixture")
+	reject()
+	exec("REVOKE MAINTAIN ON content.field_labels FROM fixture")
+}
+
+func checkEditorialDefaults(t *testing.T, db *sql.DB) {
+	t.Helper()
+	var initialized bool
+	err := db.QueryRowContext(t.Context(), `
+SELECT (SELECT array_agg(version_id ORDER BY id) FROM public.goose_db_version)
+        = ARRAY[0,1,2,3]::bigint[]
+    AND NOT EXISTS (SELECT FROM content.records WHERE revision <> 1 OR created_by IS NOT NULL)
+    AND NOT EXISTS (SELECT FROM content.translations WHERE ready_digest IS NOT NULL
+        OR draft_model_version IS NOT NULL OR draft_slug IS NOT NULL OR private_fields IS NOT NULL)
+    AND NOT EXISTS (SELECT FROM studio.editorial_audit)
+    AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
+        WHERE collection_key = 'articles') = ARRAY['en','pl']
+    AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
+        WHERE collection_key = 'news') = ARRAY['fr','pl']
+    AND (SELECT array_agg(language_code ORDER BY language_code) FROM content.locales
+        WHERE collection_key = 'fr_only') = ARRAY['fr']
+    AND NOT EXISTS (SELECT FROM content.locales WHERE collection_key = 'empty')
+    AND (SELECT field_label FROM content.field_labels WHERE collection_key = 'articles'
+        AND model_version = 1 AND field_key = 'title' AND language_code = 'pl') = 'Tytuł'
+    AND (SELECT field_label FROM content.field_labels WHERE collection_key = 'articles'
+        AND model_version = 1 AND field_key = 'title' AND language_code = 'ru') = 'title'
+    AND NOT EXISTS (
+        SELECT m.collection_key, m.model_version, m.field_key, l.language_code
+        FROM content.model_fields m JOIN (
+            SELECT collection_key, language_code FROM content.locales
+            UNION SELECT collection_key, 'ru' FROM content.collections
+        ) l USING (collection_key)
+        EXCEPT SELECT collection_key, model_version, field_key, language_code
+        FROM content.field_labels
+    )`).Scan(&initialized)
+	if err != nil || !initialized {
+		t.Fatal("expected v3 legacy defaults and localized labels", err)
 	}
 }
