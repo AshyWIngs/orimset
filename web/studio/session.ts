@@ -20,7 +20,7 @@ import type {
   CredentialsWritable,
   Model,
 } from '../../sdk/studio/generated'
-import { Failure, catalog, csrf, read, statusOf } from './api'
+import { Failure, catalog, csrf, read, readTogether, statusOf } from './api'
 import { recovery } from './recovery'
 
 type Locale = keyof typeof recovery
@@ -285,7 +285,7 @@ function refresh(auth: Access, { revoke, signedOut }: AccessScope) {
     if (!current()) return
     const changed = revoke(actor)
     const collection = auth.labels.value
-    const [login, messages, model] = await Promise.all([
+    const [login, messages, model] = await readTogether([
       next === locale.value ? guest.value : catalog('login', next),
       catalog('workspace', next),
       collection ? loadLabels(collection, next) : undefined,

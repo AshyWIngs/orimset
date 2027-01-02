@@ -9,7 +9,7 @@ import {
 } from 'vue'
 import type { Session, RecordList, Summary } from '../../sdk/studio/generated'
 import { getModel, listRecords } from '../../sdk/studio/generated'
-import { read, statusOf } from './api'
+import { read, readTogether, statusOf } from './api'
 import type { ListPosition } from './navigation'
 import StudioChoice from './StudioChoice.vue'
 import { useStudio } from './session'
@@ -63,7 +63,7 @@ async function load(): Promise<void> {
   error.value = ''
   data.value = undefined
   try {
-    const [list, model] = await Promise.all([
+    const [list, model] = await readTogether([
       read(listRecords({ path, query })),
       locales.value.length
         ? undefined

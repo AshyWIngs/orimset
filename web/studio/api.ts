@@ -57,6 +57,19 @@ export function statusOf(error: unknown) {
   return error instanceof Failure ? error.status : 0
 }
 
+// A fast transport failure must not hide a later session or permission denial.
+export async function readTogether<const T extends readonly unknown[]>(
+  reads: T,
+) {
+  const outcomes = await Promise.allSettled(reads)
+  const failures = outcomes.filter((item) => item.status === 'rejected')
+  const denial =
+    failures.find((item) => statusOf(item.reason) === 401) ??
+    failures.find((item) => statusOf(item.reason) === 403)
+  if (denial) throw denial.reason
+  return Promise.all(reads)
+}
+
 export function csrf(token: string) {
   return { 'X-CSRF-Token': token }
 }

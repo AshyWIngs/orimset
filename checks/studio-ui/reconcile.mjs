@@ -178,16 +178,28 @@ async function lostRequest(actor) {
   const before = audit().length
   await actor.click('create')
   await actor.fill('title', 'Trzeci spacer')
+  await actor.tab('en')
+  await actor.fill('title', 'Third walk')
   await page.route(list, (route) => route.abort(), { times: 1 })
   await actor.click('save')
+  await actor.action('reload').waitFor()
+  sql(
+    "DELETE FROM content.locales WHERE collection_key='articles' AND language_code='en'",
+  )
   await actor.click('reload')
   await actor.action('open').first().waitFor()
   assert.ok(await actor.action('save').isDisabled())
+  assert.equal(await actor.field('title').inputValue(), 'Third walk')
+  await actor.click('accept-model')
+  await page.locator('[data-action=recreate]:focus').waitFor()
+  assert.ok(await actor.action('save').isDisabled())
+  assert.equal(await page.locator('[data-locale=en]').count(), 0)
   await actor.click('recreate')
   assert.equal(audit().length, before)
   assert.equal(await actor.field('title').inputValue(), 'Trzeci spacer')
   const id = await actor.save(201)
   assert.deepEqual(audit().slice(before), [[id, 'create', 0, 1, ['pl']]])
+  sql("INSERT INTO content.locales VALUES ('articles','en')")
   await actor.click('back')
 }
 

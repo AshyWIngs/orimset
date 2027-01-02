@@ -119,11 +119,21 @@ async function twoTabs(actor, peer, id) {
   })
   // Lose just this collection between the rights probe and the model read.
   const model = '**/events/model?*'
+  const failed = Promise.withResolvers()
+  await peer.page.route(
+    '**/ui/workspace?locale=en',
+    async (route) => {
+      await route.abort()
+      failed.resolve()
+    },
+    { times: 1 },
+  )
   await peer.page.route(
     model,
-    (route) => {
+    async (route) => {
       sql(`DELETE FROM ${grants} WHERE ${editor} AND collection_key='events'`)
-      return route.continue()
+      await failed.promise
+      await route.continue()
     },
     { times: 1 },
   )

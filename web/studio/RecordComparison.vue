@@ -23,13 +23,22 @@ const {
   accept,
   keep,
   canKeep,
+  transfer,
+  acceptModel,
   canRecreate,
   recreate,
 } = props.actions
-const { t } = studio
+const { t, language } = studio
 const lookup = ref<ListPosition>({ locale: '', state: '', offset: 0 })
 const heading = ref<globalThis.HTMLElement>()
 const result = ref<globalThis.HTMLElement>()
+const retryCreation = ref<globalThis.HTMLButtonElement>()
+
+async function updateModel() {
+  acceptModel()
+  await nextTick()
+  retryCreation.value?.focus()
+}
 
 function reveal(target?: globalThis.HTMLElement) {
   target?.focus({ preventScroll: true })
@@ -81,6 +90,30 @@ watch([candidate, readError], async () => {
           :snapshot="candidate"
         />
       </div>
+      <section
+        v-if="transfer"
+        class="om-stack"
+      >
+        <h3>{{ t('admin.editor.modelConflict') }}</h3>
+        <p>
+          {{ t('admin.editor.language') }} ·
+          {{ comparison.model.locales.map(language).join(', ') }}
+        </p>
+        <RecordPreview
+          :collection="collection"
+          :snapshot="comparison"
+        />
+        <p
+          v-for="item in transfer.discarded"
+          :key="item.locale"
+          class="om-error"
+        >
+          {{ t('admin.editor.discard') }} · {{ language(item.locale) }}
+          <template v-if="item.labels.length">
+            · {{ item.labels.join(', ') }}
+          </template>
+        </p>
+      </section>
     </template>
     <RecordPreview
       v-else
@@ -107,7 +140,20 @@ watch([candidate, readError], async () => {
         <template v-if="candidate"> · {{ t('admin.editor.reload') }}</template>
       </button>
       <button
+        v-else-if="transfer"
+        class="om-button"
+        data-action="accept-model"
+        :disabled="blocked"
+        @click="updateModel"
+      >
+        <template v-if="transfer.discarded.length">
+          {{ t('admin.editor.discard') }} ·
+        </template>
+        {{ t('admin.editor.reload') }}
+      </button>
+      <button
         v-else-if="canRecreate"
+        ref="retryCreation"
         class="om-button"
         data-action="recreate"
         :disabled="blocked"

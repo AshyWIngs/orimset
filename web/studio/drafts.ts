@@ -53,6 +53,13 @@ function difference(locale: string, draft: Draft, before?: Translation) {
   return change.fields || change.slug !== undefined ? [change] : []
 }
 
+function editable(model: Model, locale: string) {
+  return (
+    model.locales.includes(locale) &&
+    model.fields.every((field) => field.type === 'text')
+  )
+}
+
 export function drafts(initialLocale: string) {
   const source = shallowRef<Snapshot>()
   const forms = reactive(new Map<string, Draft>())
@@ -90,11 +97,7 @@ export function drafts(initialLocale: string) {
   }
   function add(locale: string) {
     const model = source.value?.model
-    if (
-      !model?.locales.includes(locale) ||
-      model.fields.some((field) => field.type !== 'text')
-    )
-      return
+    if (!model || !editable(model, locale)) return
     const original = translation(locale)
     if (original && (!original.editable || !original.fields)) return
     const initial = new Map(Object.entries(original?.fields ?? {}))
@@ -134,3 +137,38 @@ export function drafts(initialLocale: string) {
 }
 
 export type Drafts = ReturnType<typeof drafts>
+
+// Only draft creation can carry unsaved values across models without a revision.
+export function newDraftTransfer(form: Drafts, model: Model) {
+  const previous = form.source.value?.model
+  const retained = new Map<string, Draft>()
+  const discarded: { locale: string; labels: string[] }[] = []
+  for (const change of form.changes.value) {
+    const { locale } = change
+    if (!editable(model, locale)) {
+      discarded.push({ locale, labels: [] })
+      continue
+    }
+    const fields = new Map(model.fields.map((field) => [field.key, '']))
+    const labels: string[] = []
+    for (const [key, text] of Object.entries(change.fields ?? {})) {
+      const before = previous?.fields.find((field) => field.key === key)
+      const after = model.fields.find((field) => field.key === key)
+      // A formerly private field must never become public by carrying it over.
+      if (before && before.public === after?.public) {
+        fields.set(key, text ?? '')
+      } else labels.push(before?.label ?? key)
+    }
+    if (labels.length) discarded.push({ locale, labels })
+    retained.set(locale, {
+      fields,
+      slug: change.slug ?? '',
+      initial: new Map(),
+    })
+  }
+  function apply() {
+    form.replace({ model })
+    for (const [locale, draft] of retained) form.forms.set(locale, draft)
+  }
+  return { discarded, apply }
+}

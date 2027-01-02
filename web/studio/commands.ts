@@ -15,7 +15,12 @@ import type {
   CreateRecordErrors,
 } from '../../sdk/studio/generated'
 import { Failure, commandHeaders, read, statusOf } from './api'
-import { compatible, type Drafts, type Snapshot } from './drafts'
+import {
+  compatible,
+  newDraftTransfer,
+  type Drafts,
+  type Snapshot,
+} from './drafts'
 import type { navigation } from './navigation'
 import { useStudio } from './session'
 
@@ -302,22 +307,37 @@ function reconciliation(
       state.clear()
     reset()
   }
-  const canRecreate = computed(
+  const checked = computed(
     () =>
-      !!(
-        uncertainCreate.value &&
-        unchanged.value &&
-        lookupReady.value &&
-        !candidate.value &&
-        !readError.value
-      ),
+      uncertainCreate.value &&
+      lookupReady.value &&
+      !candidate.value &&
+      !readError.value,
   )
+  const transfer = computed(() => {
+    if (!checked.value || unchanged.value || !comparison.value) return
+    return newDraftTransfer(form, comparison.value.model)
+  })
+  function acceptModel() {
+    if (blocked.value || !transfer.value || !comparison.value) return
+    transfer.value.apply()
+    state.studio.model.value = comparison.value.model
+  }
+  const canRecreate = computed(() => checked.value && unchanged.value)
   function recreate() {
     if (!canRecreate.value || blocked.value) return
     state.clear()
     reset()
   }
-  return { ...search, accept, keep, canRecreate, recreate }
+  return {
+    ...search,
+    accept,
+    keep,
+    transfer,
+    acceptModel,
+    canRecreate,
+    recreate,
+  }
 }
 
 function write(
