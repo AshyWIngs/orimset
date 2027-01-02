@@ -19,19 +19,15 @@ const { t } = useStudio()
 const invalid = computed(() =>
   props.field?.locale === props.locale ? props.field.key : undefined,
 )
-const example = computed(() => {
-  if (props.collection !== 'articles') return
-  if (props.locale === 'pl') return 'spacer'
-  if (props.locale === 'en') return 'walk'
-  return '2027-01'
-})
+const emptySlug = computed(
+  () => props.collection === 'articles' && !slug.value.trim(),
+)
 const slugPath = computed(() => {
-  if (!example.value) return
+  if (props.collection !== 'articles' || emptySlug.value) return
   const value = slug.value
   if (value === props.liveSlug) return
   if (
     invalid.value === 'slug' ||
-    !value.trim() ||
     value === '.' ||
     value === '..' ||
     value.includes('\0') ||
@@ -45,6 +41,7 @@ const slugPath = computed(() => {
 const slugDescription = computed(() => {
   const ids = []
   if (invalid.value === 'slug') ids.push('slug-error')
+  if (emptySlug.value) ids.push('slug-empty')
   if (slugPath.value) ids.push('slug-path')
   return ids.join(' ') || undefined
 })
@@ -68,7 +65,6 @@ function update(key: string, event: globalThis.Event) {
         v-model="slug"
         :lang="locale"
         name="slug"
-        :placeholder="example"
         aria-labelledby="slug-label"
         class="om-field"
         :disabled="disabled"
@@ -82,8 +78,15 @@ function update(key: string, event: globalThis.Event) {
         class="om-error"
         >{{ message }}</span
       >
+      <span
+        v-if="emptySlug"
+        id="slug-empty"
+        class="om-meta"
+      >
+        {{ t('admin.list.noAddress') }} · {{ address(collection, locale, '') }}…
+      </span>
       <code
-        v-if="slugPath"
+        v-else-if="slugPath"
         id="slug-path"
         class="studio-path om-meta"
       >

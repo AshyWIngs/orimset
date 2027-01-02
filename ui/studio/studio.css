@@ -88,11 +88,6 @@ button.studio-brand {
   position: static;
 }
 
-.om-workspace .om-field::placeholder {
-  color: var(--om-muted);
-  opacity: 1;
-}
-
 .studio-private {
   color: var(--om-warning);
 }

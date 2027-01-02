@@ -67,6 +67,8 @@ async function pagination(actor) {
 
 async function addressPreview(editor) {
   const preview = editor.page.locator('#slug-path')
+  const empty = editor.page.locator('#slug-empty')
+  assert.equal(await empty.innerText(), 'Без адреса · /pl/articles/…')
   assert.equal(await preview.count(), 0)
   await editor.fill('slug', '.')
   assert.equal(await preview.count(), 0)
@@ -76,6 +78,7 @@ async function addressPreview(editor) {
   await editor.text('/pl/articles/%252e')
   await editor.fill('slug', 'Spacer nad Wartą')
   await editor.text('/pl/articles/Spacer%20nad%20Wart%C4%85')
+  assert.equal(await empty.count(), 0)
 }
 
 async function create(editor) {
@@ -295,7 +298,11 @@ async function errors(actor) {
   }
   await invalid('slug')
   assert.equal(await actor.page.locator('#slug-path').count(), 0)
-  assert.equal(await actor.field('slug').getAttribute('placeholder'), 'spacer')
+  assert.equal(await actor.field('slug').getAttribute('placeholder'), null)
+  assert.equal(
+    await actor.field('slug').getAttribute('aria-describedby'),
+    'slug-error slug-empty',
+  )
   await actor.fill('slug', 'invalid/path')
   assert.ok(await actor.action('prepare').isDisabled())
   await actor.save()
