@@ -18,9 +18,8 @@ export async function isolation(t) {
   const studio = await get(env.STUDIO_URL, '/')
   assert.equal(studio.status(), 200)
   const shell = await studio.text()
-  assert.equal(
-    /admin\.|DRAFT_|editor|publisher/.exec(shell),
-    null,
+  assert.ok(
+    !/admin\.|DRAFT_|editor|publisher/.test(shell),
     'Private content before login',
   )
   const asset = /src="(\/_studio\/[^"]+\.js)"/.exec(shell)[1]
