@@ -1,7 +1,8 @@
-import type { CreateRecordErrors, Session } from '../../sdk/studio/generated'
 import {
   getLoginMessages,
   getWorkspaceMessages,
+  type CreateRecordErrors,
+  type Session,
   type StudioMessages,
 } from '../../sdk/studio/generated'
 

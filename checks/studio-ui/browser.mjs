@@ -87,7 +87,7 @@ export async function staffBrowser(t) {
     sourcePath: (path) => path.replace(/^.*?(?=web\/studio\/)/, ''),
     sourceFilter: (path) => include.test(path),
   })
-  async function staff(role = 'editor', peer) {
+  async function staff(role, peer) {
     const page = peer
       ? await peer.page.context().newPage()
       : await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage()
@@ -97,7 +97,7 @@ export async function staffBrowser(t) {
       if (new URL(request.url()).origin !== env.STUDIO_URL)
         errors.push('foreign request')
     })
-    const actor = new Actor(page, role, true)
+    const actor = new Actor(page, role ?? 'editor', true)
     actors.push(actor)
     return actor
   }
@@ -112,9 +112,10 @@ export async function staffBrowser(t) {
 }
 
 export class Actor {
+  entries = []
+
   constructor(page, role, measure = false) {
     this.measure = measure
-    this.entries = []
     this.page = page
     this.role = role
   }

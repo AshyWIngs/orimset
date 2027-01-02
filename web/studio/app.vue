@@ -64,7 +64,7 @@ function back(id?: string) {
 }
 
 function submit() {
-  signIn({ login: username.value, password: password.value })
+  void signIn({ login: username.value, password: password.value })
   password.value = ''
 }
 </script>
