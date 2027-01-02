@@ -87,7 +87,8 @@ expect_messages() {
 }
 
 workspace() {
-    expect_messages workspace ru "$1" -b "$scratch/cookies"
+    local groups=$1
+    expect_messages workspace ru "$groups" -b "$scratch/cookies"
 }
 
 check_ui_hosts() {
