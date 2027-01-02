@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
 import type { Session } from '../../sdk/studio/generated'
-import { drafts } from './drafts'
+import { address, drafts } from './drafts'
 import { commands } from './commands'
 import RecordPreview from './RecordPreview.vue'
 import TranslationForm from './TranslationForm.vue'
@@ -31,7 +31,7 @@ const {
   changes,
   locales,
   translation,
-  add,
+  select,
 } = form
 const {
   studio,
@@ -50,6 +50,9 @@ const {
   commit,
   comparison,
   compare,
+  lookupReady,
+  uncertainCreate,
+  canKeep,
   inspect,
   accept,
   keep,
@@ -63,7 +66,6 @@ const feedback = ref<globalThis.HTMLElement>()
 const panel = ref<globalThis.HTMLElement>()
 const publishButton = ref<globalThis.HTMLButtonElement>()
 const lookup = ref<ListPosition>({ locale: '', state: '', offset: 0 })
-const uncertainCreate = computed(() => problem.value === 'unknown' && !props.id)
 const identity = computed(
   () => source.value?.record?.translations.find((item) => item.slug)?.slug,
 )
@@ -81,15 +83,22 @@ function edited() {
 }
 function cancel() {
   review.value = undefined
-  void nextTick(() => publishButton.value?.focus())
 }
 
 watch(dirty, (value) => emit('dirty', value), { flush: 'sync' })
 watch(busy, (value) => emit('writing', value), { flush: 'sync' })
 watch(review, async (value) => {
   await nextTick()
-  if (value) dialog.value?.showModal()
-  else dialog.value?.close()
+  const modal = dialog.value
+  if (!modal) return
+  if (value) {
+    modal.showModal()
+    modal.querySelector<globalThis.HTMLElement>('#review-title')?.focus()
+    modal.scrollTop = 0
+  } else {
+    modal.close()
+    if (!busy.value) publishButton.value?.focus()
+  }
 })
 watch([problem, success], async ([error, done]) => {
   if (!error && !done) return
@@ -191,9 +200,11 @@ watch([problem, success], async ([error, done]) => {
           :actor="actor"
           :collection="collection"
           lookup
+          @available="lookupReady = $event"
           @open="inspect"
         />
         <RecordPreview
+          :collection="collection"
           v-if="!uncertainCreate || comparison.record"
           :snapshot="comparison"
         />
@@ -201,6 +212,7 @@ watch([problem, success], async ([error, done]) => {
           <button
             class="om-button"
             data-action="stay"
+            :disabled="!canKeep"
             @click="keep"
           >
             {{ t('admin.editor.stay') }}
@@ -209,6 +221,7 @@ watch([problem, success], async ([error, done]) => {
             v-if="!uncertainCreate"
             class="om-button"
             data-action="discard"
+            :disabled="blocked"
             @click="accept"
           >
             {{ t('admin.editor.discard') }}
@@ -229,7 +242,7 @@ watch([problem, success], async ([error, done]) => {
           :disabled="busy"
           :aria-current="active === code"
           :data-state="changed(code) ? 'changed' : translation(code)?.state"
-          @click="active = code"
+          @click="select(code)"
         >
           <b>{{ language(code) }}</b>
           <span>{{ status(code) }}</span>
@@ -253,7 +266,7 @@ watch([problem, success], async ([error, done]) => {
           class="studio-live"
         >
           {{ t('admin.editor.live') }} №{{ selected.live.publicationVersion }} ·
-          {{ selected.live.slug }}
+          {{ address(collection, selected.locale, selected.live.slug) }}
         </p>
         <template v-if="current">
           <div
@@ -295,20 +308,10 @@ watch([problem, success], async ([error, done]) => {
             @input="edited"
           />
         </template>
-        <button
-          v-else-if="
-            !selected && model.fields.every((item) => item.type === 'text')
-          "
-          class="om-button"
-          data-action="add"
-          :disabled="busy"
-          @click="add(active)"
-        >
-          {{ t('admin.editor.add') }}
-        </button>
         <template v-else>
           <p>{{ t('admin.editor.readOnly') }}</p>
           <RecordPreview
+            :collection="collection"
             v-if="selected?.fields"
             :snapshot="source"
             :locale="active"
@@ -338,8 +341,14 @@ watch([problem, success], async ([error, done]) => {
         v-if="review"
         class="om-stack"
       >
-        <h2 id="review-title">{{ t('admin.publish.review') }}</h2>
+        <h2
+          id="review-title"
+          tabindex="-1"
+        >
+          {{ t('admin.publish.review') }}
+        </h2>
         <RecordPreview
+          :collection="collection"
           :snapshot="review"
           :locale="active"
         />

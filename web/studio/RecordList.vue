@@ -11,6 +11,7 @@ import type { Session, RecordList, Summary } from '../../sdk/studio/generated'
 import { getModel, listRecords } from '../../sdk/studio/generated'
 import { read, statusOf } from './api'
 import type { ListPosition } from './navigation'
+import StudioChoice from './StudioChoice.vue'
 import { useStudio } from './session'
 
 const props = defineProps<{
@@ -18,7 +19,10 @@ const props = defineProps<{
   actor: Session
   lookup?: boolean
 }>()
-const emit = defineEmits<{ open: [id?: string] }>()
+const emit = defineEmits<{
+  open: [id?: string]
+  available: [loaded: boolean]
+}>()
 const position = defineModel<ListPosition>('position', { required: true })
 const {
   t,
@@ -44,6 +48,7 @@ let sequence = 0
 
 async function load(): Promise<void> {
   const ticket = ++sequence
+  emit('available', false)
   const { locale, state, offset } = position.value
   error.value = ''
   data.value = undefined
@@ -68,6 +73,7 @@ async function load(): Promise<void> {
       return load()
     }
     data.value = list
+    emit('available', true)
     await nextTick()
     if (ticket === sequence) restorePosition()
   } catch (reason) {
@@ -148,42 +154,44 @@ onUnmounted(() => {
       </button>
     </div>
     <div class="om-row studio-controls">
-      <label
-        >{{ t('admin.editor.language') }}
-        <select
-          v-model="position.locale"
-          name="locale"
-          class="om-field"
-          @change="filter()"
+      <StudioChoice
+        v-model="position.locale"
+        name="locale"
+        @change="filter()"
+        :label="t('admin.editor.language')"
+        :value="
+          position.locale ? language(position.locale) : t('admin.list.all')
+        "
+      >
+        <option value="">{{ t('admin.list.all') }}</option>
+        <option
+          v-for="code in locales"
+          :key="code"
+          :value="code"
         >
-          <option value="">{{ t('admin.list.all') }}</option>
-          <option
-            v-for="code in locales"
-            :key="code"
-            :value="code"
-          >
-            {{ language(code) }}
-          </option>
-        </select>
-      </label>
-      <label
-        >{{ t('admin.list.state') }}
-        <select
-          v-model="position.state"
-          name="state"
-          class="om-field"
-          @change="filter()"
+          {{ language(code) }}
+        </option>
+      </StudioChoice>
+      <StudioChoice
+        v-model="position.state"
+        name="state"
+        @change="filter()"
+        :label="t('admin.list.state')"
+        :value="
+          position.state
+            ? t('admin.editor.' + position.state)
+            : t('admin.list.all')
+        "
+      >
+        <option value="">{{ t('admin.list.all') }}</option>
+        <option
+          v-for="state in states"
+          :key="state"
+          :value="state"
         >
-          <option value="">{{ t('admin.list.all') }}</option>
-          <option
-            v-for="state in states"
-            :key="state"
-            :value="state"
-          >
-            {{ t('admin.editor.' + state) }}
-          </option>
-        </select>
-      </label>
+          {{ t('admin.editor.' + state) }}
+        </option>
+      </StudioChoice>
       <button
         class="om-button"
         data-action="reset"

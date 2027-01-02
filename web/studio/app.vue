@@ -3,6 +3,7 @@ import { computed, ref, watchEffect } from 'vue'
 import { useHead } from '#imports'
 import { navigation } from './navigation'
 import { createStudio, languages } from './session'
+import StudioChoice from './StudioChoice.vue'
 import RecordList from './RecordList.vue'
 import RecordEditor from './RecordEditor.vue'
 
@@ -88,34 +89,6 @@ function submit() {
         class="studio-brand"
         >Orimset Studio</strong
       >
-      <label
-        >{{ t('ui.language') }}
-        <select
-          v-model="selected"
-          name="language"
-          class="om-field"
-          :disabled="locked"
-        >
-          <option
-            v-for="code in languages"
-            :key="code"
-            :value="code"
-          >
-            {{ language(code) }}
-          </option>
-        </select>
-      </label>
-      <label
-        >{{ t('ui.theme') }}
-        <select
-          v-model="theme"
-          name="theme"
-          class="om-field"
-        >
-          <option value="light">{{ t('ui.light') }}</option>
-          <option value="dark">{{ t('ui.dark') }}</option>
-        </select>
-      </label>
       <button
         v-if="user"
         class="om-button"
@@ -125,6 +98,30 @@ function submit() {
       >
         {{ t('admin.logout') }}
       </button>
+      <StudioChoice
+        v-model="selected"
+        name="language"
+        :disabled="locked"
+        :label="t('ui.language')"
+        :value="language(locale)"
+      >
+        <option
+          v-for="code in languages"
+          :key="code"
+          :value="code"
+        >
+          {{ language(code) }}
+        </option>
+      </StudioChoice>
+      <StudioChoice
+        v-model="theme"
+        name="theme"
+        :label="t('ui.theme')"
+        :value="t('ui.' + theme)"
+      >
+        <option value="light">{{ t('ui.light') }}</option>
+        <option value="dark">{{ t('ui.dark') }}</option>
+      </StudioChoice>
     </header>
     <div
       v-if="notice"

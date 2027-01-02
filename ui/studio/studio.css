@@ -71,6 +71,10 @@ button.studio-brand {
   align-items: start;
 }
 
+.om-workspace .om-status:not([aria-current='true']) {
+  border-color: var(--om-control);
+}
+
 .studio-live {
   color: var(--om-success);
 }
@@ -96,15 +100,87 @@ button.studio-brand {
   .om-workspace dialog {
     padding: var(--om-space-3);
   }
+}
 
-  .studio-header label,
-  .studio-controls label {
-    flex: 1 1 8rem;
+.studio-choice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.studio-value {
+  display: none;
+}
+
+@container (width < 36rem) {
+  .studio-header,
+  .studio-controls {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 
   .studio-header .studio-brand {
-    flex-basis: 100%;
     justify-content: start;
+    text-align: start;
+  }
+
+  .studio-header label,
+  .studio-controls > * {
+    grid-column: 1/-1;
+  }
+
+  .studio-controls .om-button {
+    justify-self: start;
+  }
+
+  /* Native selects cannot wrap. Keep the native control as the entire target. */
+  .studio-choice > * {
+    grid-area: 1/1;
+  }
+
+  .studio-choice select {
+    opacity: 0;
+    z-index: 1;
+    cursor: pointer;
+  }
+
+  .studio-value {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--om-space-2);
+    font-weight: 400;
+  }
+
+  .studio-value::after {
+    content: '';
+    flex: none;
+    inline-size: 0.4em;
+    block-size: 0.4em;
+    border-inline-end: 2px solid;
+    border-block-end: 2px solid;
+    transform: translateY(-0.1em) rotate(45deg);
+  }
+
+  .studio-choice select:focus-visible + .studio-value {
+    outline: 3px solid var(--om-focus);
+    outline-offset: 3px;
+  }
+
+  .studio-choice select:disabled + .studio-value {
+    color: var(--om-muted);
+    background: var(--om-paper);
+  }
+}
+
+@container (width < 18rem) {
+  .studio-header,
+  .om-translations {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .om-workspace
+    :is(.om-button, .om-field, .om-edit-bar, .studio-panel, dialog) {
+    padding-inline: var(--om-space-1);
   }
 }
 

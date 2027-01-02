@@ -15,7 +15,7 @@ const audit = () => sql('SELECT count(*) FROM studio.editorial_audit')
 async function signIn(editor) {
   const { page } = editor
   await page.route('**/ui/login?*', (route) => route.abort(), { times: 1 })
-  await page.goto(env.STUDIO_URL)
+  await editor.visit(env.STUDIO_URL)
   await editor.click('retry')
   await editor.fill('login', 'editor')
   await editor.fill('password', 'incorrect')
@@ -32,14 +32,13 @@ async function signIn(editor) {
   await editor.click('back')
   await page.locator('article[data-id="archive/42"] button:focus').waitFor()
   await editor.open('archive/42')
-  await page.reload()
+  await editor.visit()
   await editor.field('slug').waitFor()
 }
 
 async function listErrors(editor) {
-  const { page } = editor
   const records = env.STUDIO_URL + '/records/articles'
-  await page.goto(records + '/edit/missing')
+  await editor.visit(records + '/edit/missing')
   await editor.text('Запись недоступна.')
   sql('REVOKE SELECT ON content.records FROM studio_api')
   await editor.click('back')
@@ -54,7 +53,7 @@ async function pagination(actor) {
     'INSERT INTO content.records (record_id,collection_key) ' +
       "SELECT 'zz'||n,'articles' FROM generate_series(1,15) n",
   )
-  await actor.page.reload()
+  await actor.visit()
   await actor.click('next')
   const row = actor.page.locator('article').first()
   const id = await row.getAttribute('data-id')
@@ -68,6 +67,10 @@ async function pagination(actor) {
 
 async function create(editor) {
   await editor.click('create')
+  await editor.tab(en)
+  await editor.field('title').waitFor()
+  await editor.tab(pl)
+  assert.ok(await editor.action('save').isDisabled())
   await editor.fill('slug', 'anuluj')
   await editor.click('back')
   await editor.click('stay')
@@ -81,7 +84,6 @@ async function create(editor) {
   await editor.fill('body', body)
   await editor.fill('internal_key', privateNote)
   await editor.tab(en)
-  await editor.click('add')
   await editor.fill('title', english)
   await editor.field('theme').selectOption('dark')
   await editor.page.route('**/ui/workspace?*', (route) => route.abort(), {
@@ -131,7 +133,7 @@ async function prepare(editor) {
 async function publish(publisher, version) {
   await publisher.click('publish')
   const check = publisher.page.locator('dialog[open]')
-  await check.filter({ hasText: slug }).waitFor()
+  await check.filter({ hasText: '/pl/articles/' + slug }).waitFor()
   assert.match(await check.innerText(), /PL/)
   const result = await publisher.command('confirm')
   assert.equal(result.publicationVersion, version)
@@ -158,6 +160,16 @@ async function firstRelease(editor, publisher, id, read) {
   await publisher.open(id)
   await publisher.tab(pl)
   const before = audit()
+  const { page } = publisher
+  await page.setViewportSize({ width: 390, height: 800 })
+  await publisher.click('publish')
+  await page.locator('dialog[open] h2:focus').waitFor()
+  assert.equal(
+    await page.locator('dialog[open]').evaluate((dialog) => dialog.scrollTop),
+    0,
+  )
+  await page.keyboard.press('Escape')
+  await page.locator('[data-action=publish]:focus').waitFor()
   await publisher.click('publish')
   await publisher.click('cancel')
   assert.equal(audit(), before)
@@ -194,8 +206,19 @@ async function stale(editor, other, id) {
   await other.click('reload')
   await other.page.getByText(updated, { exact: false }).first().waitFor()
   assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
+  await other.language(pl)
+  await other.click('reload')
+  await other.page
+    .locator('.studio-preview')
+    .filter({ hasText: updated })
+    .waitFor()
   await other.click('discard')
-  await other.page.locator('[name=title]').waitFor()
+  await other.page
+    .locator('label')
+    .filter({ hasText: 'Tytuł' })
+    .first()
+    .waitFor()
+  await other.language('ru')
   assert.equal(await other.field('title').inputValue(), updated)
   assert.equal(audit(), before)
 }
@@ -213,7 +236,7 @@ async function rejected(editor, publisher, id, read) {
   )
   await read(original, 1)
   await prepare(editor)
-  await publisher.page.reload()
+  await publisher.visit()
   await publisher.tab(pl)
   await publisher.click('publish')
   const label =
@@ -224,7 +247,7 @@ async function rejected(editor, publisher, id, read) {
   await publisher.text('Перевод нужно подготовить заново.')
   sql("UPDATE content.field_labels SET field_label='Tytuł' WHERE " + label)
   await read(original, 1)
-  await publisher.page.reload()
+  await publisher.visit()
   await publisher.tab(pl)
   await publish(publisher, 2)
   await read(updated, 2)
@@ -278,7 +301,7 @@ async function errors(actor) {
 }
 
 async function disabled(actor, id, first, second) {
-  await actor.page.reload()
+  await actor.visit()
   await actor.tab(first)
   await actor.fill('title', 'Zmiana ' + first)
   await actor.tab(second)
@@ -307,7 +330,7 @@ async function disabled(actor, id, first, second) {
   await actor.fill('summary', 'Zapis tylko po polsku ' + first)
   assert.equal(await actor.save(), id)
   sql("INSERT INTO content.locales VALUES ('articles','en')")
-  await actor.page.reload()
+  await actor.visit()
   await actor.tab(en)
   assert.equal(await actor.field('title').inputValue(), english)
 }
@@ -327,7 +350,14 @@ async function interruptedCreation(actor) {
     { times: 1 },
   )
   await actor.click('save')
+  await actor.action('reload').waitFor()
+  sql('REVOKE SELECT ON content.records FROM studio_api')
   await actor.click('reload')
+  await actor.text('Сервис временно недоступен.')
+  assert.ok(await actor.action('stay').isDisabled())
+  assert.ok(await actor.action('save').isDisabled())
+  sql('GRANT SELECT ON content.records TO studio_api')
+  await actor.click('retry')
   const row = actor.page.locator('article').filter({ hasText: 'spacer' })
   await row.locator('button').click()
   await actor.page.getByText('Drugi spacer', { exact: true }).first().waitFor()
@@ -339,10 +369,59 @@ async function interruptedCreation(actor) {
   await actor.action('create').waitFor()
 }
 
-async function revoked(editor, publisher) {
+async function permissionChange(publisher) {
+  await publisher.tab(pl)
+  await publisher.fill('title', 'Moja wersja')
+  await publisher.tab(en)
+  await publisher.fill('title', 'My version')
+  publisher.groups = 'SAE'
+  sql(
+    "UPDATE studio.assignments SET role_key='editor' WHERE login_name='publisher'",
+  )
+  await publisher.page.evaluate(() =>
+    globalThis.dispatchEvent(new globalThis.Event('focus')),
+  )
+  await publisher.text('Права доступа изменились.')
+  assert.equal(await publisher.field('title').inputValue(), 'My version')
+  await publisher.tab(pl)
+  assert.equal(await publisher.field('title').inputValue(), 'Moja wersja')
+  assert.ok(await publisher.action('save').isEnabled())
+  await publisher.click('back')
+  await publisher.click('discard')
+  await publisher.action('create').waitFor()
+  publisher.groups = 'SAEP'
+  sql(
+    "UPDATE studio.assignments SET role_key='publisher' WHERE login_name='publisher'",
+  )
+  await publisher.visit()
+}
+
+// Deny a real DELETE without changing the session cookie.
+async function deniedLogout(actor) {
+  await actor.page.route(
+    '**/studio/session',
+    (route) =>
+      route.continue({
+        headers: { ...route.request().headers(), 'x-csrf-token': 'invalid' },
+      }),
+    { times: 1 },
+  )
+  const denied = actor.page.waitForResponse(
+    (r) => r.request().method() === 'DELETE',
+  )
+  await actor.click('logout')
+  assert.equal((await denied).status(), 403)
+  await actor.text('Выход не подтверждён.')
+  await actor.action('logout').waitFor()
+  assert.equal(await actor.action('login').count(), 0)
+}
+
+async function revoked(editor, publisher, id) {
   await editor.tab(pl)
   await prepare(editor)
-  await publisher.page.reload()
+  await publisher.visit()
+  await permissionChange(publisher)
+  await publisher.open(id)
   await publisher.tab(pl)
   await publisher.click('publish')
   publisher.groups = 'S'
@@ -350,6 +429,7 @@ async function revoked(editor, publisher) {
   await publisher.command('confirm', 403)
   await publisher.text('Нет доступных коллекций.')
   assert.equal(await publisher.field('title').count(), 0)
+  await deniedLogout(publisher)
   await publisher.page.route('**/studio/session', (route) => route.abort(), {
     times: 1,
   })
@@ -394,7 +474,7 @@ test(
     await other.click('back')
     await interruptedCreation(other)
     await pagination(other)
-    await revoked(editor, publisher)
+    await revoked(editor, publisher, id)
     await read(updated, 2)
     await check()
   },

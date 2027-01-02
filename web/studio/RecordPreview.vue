@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Snapshot } from './drafts'
+import { address, type Snapshot } from './drafts'
 import { useStudio } from './session'
-const props = defineProps<{ snapshot: Snapshot; locale?: string }>()
+const props = defineProps<{
+  snapshot: Snapshot
+  locale?: string
+  collection: string
+}>()
 const { t, language } = useStudio()
 const items = computed(() =>
   props.snapshot.record?.translations.filter(
@@ -35,14 +39,18 @@ const items = computed(() =>
       </h3>
       <p>
         {{ t('admin.editor.slug') }} ·
-        <bdi>{{ item.slug || t('admin.list.noAddress') }}</bdi>
+        <bdi>{{
+          item.slug
+            ? address(collection, item.locale, item.slug)
+            : t('admin.list.noAddress')
+        }}</bdi>
       </p>
       <p
         v-if="item.live"
         class="studio-live"
       >
         {{ t('admin.editor.live') }} №{{ item.live.publicationVersion }} ·
-        {{ item.live.slug }}
+        {{ address(collection, item.locale, item.live.slug) }}
       </p>
       <p v-if="!item.fields">{{ t('admin.editor.readOnly') }}</p>
       <div

@@ -42,6 +42,7 @@ export function useStudio() {
 
 function sameAccess(a: Session, b: Session) {
   return (
+    a.login === b.login &&
     a.csrfToken === b.csrfToken &&
     a.permissions.length === b.permissions.length &&
     a.permissions.every((p) =>
@@ -132,10 +133,13 @@ function sessionActions(auth: Access, home: () => void) {
     auth.model.value = undefined
     auth.labels.value = undefined
   }
-  function invalidate() {
+  function restart(message: string) {
     clear()
     home()
-    void restore('admin.accessChanged')
+    void restore(message)
+  }
+  function invalidate() {
+    restart('admin.accessChanged')
   }
   async function restore(message = '') {
     const ticket = ++generation
@@ -172,6 +176,7 @@ function sessionActions(auth: Access, home: () => void) {
     () => ++generation,
     () => generation,
     restore,
+    () => restart('admin.logoutFailed'),
     () => {
       clear()
       home()
@@ -190,22 +195,64 @@ function sessionActions(auth: Access, home: () => void) {
   return { ...operations, ...guard }
 }
 
+function canContinue(actor: Session, current: Session, collection?: string) {
+  if (actor.login !== current.login || actor.csrfToken !== current.csrfToken)
+    return false
+  return (
+    !collection ||
+    current.permissions.some(
+      (p) => p.collection === collection && p.action === 'edit',
+    )
+  )
+}
+
+function restrict(actor: Session, current: Session): Session {
+  // Apply revocations immediately, then expose grants with their labels.
+  const permissions = actor.permissions.filter((p) =>
+    current.permissions.some(
+      (other) => other.action === p.action && other.collection === p.collection,
+    ),
+  )
+  return { ...actor, permissions }
+}
+
 function monitor(auth: Access, invalidate: () => void, version: () => number) {
   const { user } = auth
   function denied(error: unknown, actor: Session | undefined) {
     if (![401, 403].includes(statusOf(error))) return false
-    if (actor && actor === user.value) invalidate()
+    if (actor && actor.csrfToken === user.value?.csrfToken) invalidate()
     return true
+  }
+  let probe = 0
+  let pending: Session | undefined
+  function failure(error: unknown) {
+    if (denied(error, user.value) || pending !== user.value) return
+    auth.notice.value = 'ui.unavailable'
+    auth.retry.value = () => {
+      void verify()
+    }
   }
   async function verify() {
     const actor = user.value
-    if (!actor || document.hidden) return
+    if (!actor || document.hidden || auth.busy.value) return
     const ticket = version()
+    const request = ++probe
+    const latest = () => request === probe && ticket === version()
     try {
       const current = await read(getSession())
-      if (ticket === version() && !sameAccess(actor, current)) invalidate()
+      if (!latest() || (sameAccess(actor, current) && actor !== pending)) return
+      if (!canContinue(actor, current, auth.labels.value)) return invalidate()
+      pending = restrict(actor, current)
+      user.value = pending
+      const messages = await catalog('workspace', auth.locale.value)
+      if (!latest()) return
+      pending = undefined
+      user.value = current
+      auth.workspace.value = messages
+      auth.notice.value = 'admin.accessChanged'
+      auth.retry.value = undefined
     } catch (error) {
-      if (ticket === version()) denied(error, actor)
+      if (latest()) failure(error)
     }
   }
   function resume(event: PageTransitionEvent) {
@@ -260,6 +307,7 @@ function account(
   start: () => number,
   version: () => number,
   restore: () => Promise<void>,
+  failedLogout: () => void,
   signedOut: () => void,
   signedIn: () => void,
 ) {
@@ -270,6 +318,8 @@ function account(
       notice.value = [400, 401, 403].includes(status)
         ? 'admin.login.denied'
         : 'ui.unavailable'
+    } else if (action === 'logout' && status === 403) {
+      failedLogout()
     } else if ([401, 403].includes(status)) {
       signedOut()
       if (action !== 'logout') void restore()

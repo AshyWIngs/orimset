@@ -33,8 +33,7 @@ const read = (file) => readFileSync(file, 'utf8')
 const assets = 'web/studio/.nuxt/dist/client/_studio/'
 const include = /web\/studio\/(?!\.)[^?]+\.(vue|ts)$/
 
-async function collect(report, page) {
-  const entries = await page.coverage.stopJSCoverage()
+async function collect(report, entries) {
   const scripts = entries.filter((entry) =>
     entry.url.startsWith(env.STUDIO_URL + '/_studio/'),
   )
@@ -53,8 +52,9 @@ async function collect(report, page) {
   await report.add(scripts)
 }
 
-async function finish(report, pages) {
-  await Promise.all(pages.map((page) => collect(report, page)))
+async function finish(report, actors) {
+  const entries = await Promise.all(actors.map((actor) => actor.stopCoverage()))
+  await collect(report, entries.flat())
   await report.generate()
   const records = read('coverage/studio/lcov.info').split('end_of_record')
   for (const source of globSync('web/studio/**/*.{vue,ts}')) {
@@ -71,7 +71,7 @@ async function finish(report, pages) {
 export async function staffBrowser(t) {
   const browser = await chromium.launch({ executablePath: env.CHROMIUM })
   t.after(() => browser.close())
-  const pages = []
+  const actors = []
   const errors = []
   const report = MCR({
     outputDir: 'coverage/studio',
@@ -82,14 +82,13 @@ export async function staffBrowser(t) {
   async function staff(role = 'editor') {
     const page = await browser.newPage({ ignoreHTTPSErrors: true })
     page.setDefaultTimeout(6000)
-    pages.push(page)
     page.on('pageerror', (error) => errors.push(error.name))
     page.on('request', (request) => {
       if (new URL(request.url()).origin !== env.STUDIO_URL)
         errors.push('foreign request')
     })
-    await page.coverage.startJSCoverage({ resetOnNavigation: false })
-    const actor = new Actor(page, role)
+    const actor = new Actor(page, role, true)
+    actors.push(actor)
     await fixtureMessages(page, () => actor.groups)
     return actor
   }
@@ -98,16 +97,35 @@ export async function staffBrowser(t) {
     staff,
     async check() {
       assert.deepEqual(errors, [])
-      await finish(report, pages)
+      await finish(report, actors)
     },
   }
 }
 
 export class Actor {
-  constructor(page, role) {
+  constructor(page, role, measure = false) {
+    this.measure = measure
+    this.entries = []
     this.page = page
     this.role = role
     this.groups = role === 'publisher' ? 'SAEP' : 'SAE'
+  }
+  async stopCoverage() {
+    if (this.collecting) {
+      this.entries.push(...(await this.page.coverage.stopJSCoverage()))
+      this.collecting = false
+    }
+    return this.entries
+  }
+  async visit(url) {
+    // Flush each document before Chromium can discard its old script contexts.
+    if (this.measure) {
+      await this.stopCoverage()
+      await this.page.coverage.startJSCoverage()
+      this.collecting = true
+    }
+    if (url) await this.page.goto(url)
+    else await this.page.reload()
   }
   field(name) {
     return this.page.locator('[name="' + name + '"]')
@@ -128,7 +146,7 @@ export class Actor {
     return this.page.getByText(message, { exact: true }).first().waitFor()
   }
   async login() {
-    await this.page.goto(env.STUDIO_URL)
+    await this.visit(env.STUDIO_URL)
     await this.fill('login', this.role)
     const password = read(env.STUDIO_FIXTURES + '/' + this.role).trim()
     await this.field('password').evaluate((input, value) => {

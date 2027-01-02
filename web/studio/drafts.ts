@@ -9,6 +9,13 @@ import type {
 export type Snapshot = { model: Model; record?: Article }
 type Draft = { slug: string; fields: Map<string, string> }
 
+export function address(collection: string, locale: string, slug: string) {
+  if (collection !== 'articles') return slug
+  return (
+    '/' + encodeURIComponent(locale) + '/articles/' + encodeURIComponent(slug)
+  )
+}
+
 function difference(locale: string, draft: Draft, before?: Translation) {
   const change: TranslationChange = { locale }
   const fields = Array.from(draft.fields).filter(
@@ -54,6 +61,10 @@ export function drafts(initial: string) {
       (item) => item.locale === locale,
     )
   }
+  function select(locale: string) {
+    if (!forms.has(locale)) add(locale)
+    active.value = locale
+  }
   function add(locale: string) {
     const model = source.value?.model
     if (
@@ -93,7 +104,7 @@ export function drafts(initial: string) {
     dirty,
     changes,
     translation,
-    add,
+    select,
     replace,
   }
 }

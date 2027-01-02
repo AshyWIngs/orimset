@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
 import {
   createRecord,
   getModel,
@@ -60,12 +60,15 @@ function requestState(context: Context, form: Drafts) {
       problem.value,
     ),
   )
-  const allowed = computed(() =>
-    context.actor.permissions.some(
-      (p) => p.action === 'publish' && p.collection === context.collection,
-    ),
+  const allowed = computed(
+    () =>
+      !!studio.t('admin.publish.action') &&
+      context.actor.permissions.some(
+        (p) => p.action === 'publish' && p.collection === context.collection,
+      ),
   )
-  const active = () => studio.user.value === context.actor && !disposed
+  const active = () =>
+    studio.user.value?.csrfToken === context.actor.csrfToken && !disposed
   let disposed = false
   onUnmounted(() => {
     disposed = true
@@ -158,11 +161,27 @@ function reconciliation(
 ) {
   const comparison = shallowRef<Snapshot>()
   const unavailable = ref(false)
+  const lookupReady = ref(false)
+  const uncertainCreate = computed(
+    () => state.problem.value === 'unknown' && !context.id,
+  )
+  const canKeep = computed(
+    () =>
+      !state.busy.value &&
+      !state.studio.busy.value &&
+      (!uncertainCreate.value || lookupReady.value),
+  )
+  watch(state.studio.locale, () => {
+    comparison.value = undefined
+    unavailable.value = false
+    lookupReady.value = false
+  })
   function compare() {
+    lookupReady.value = false
     return inspect()
   }
   async function inspect(id?: string) {
-    if (state.busy.value) return
+    if (state.busy.value || state.studio.busy.value) return
     state.busy.value = true
     unavailable.value = false
     try {
@@ -175,7 +194,7 @@ function reconciliation(
     }
   }
   function accept() {
-    if (!comparison.value) return
+    if (!comparison.value || state.studio.busy.value || state.busy.value) return
     query.useSnapshot(comparison.value)
     comparison.value = undefined
   }
@@ -188,11 +207,25 @@ function reconciliation(
         form.source.value?.model.modelVersion,
   )
   function keep() {
-    if ((unchanged.value || !context.id) && state.problem.value === 'unknown')
+    if (!canKeep.value) return
+    if (
+      (unchanged.value || uncertainCreate.value) &&
+      state.problem.value === 'unknown'
+    )
       state.clear()
     comparison.value = undefined
   }
-  return { comparison, compare, inspect, accept, keep, unavailable }
+  return {
+    comparison,
+    compare,
+    inspect,
+    accept,
+    keep,
+    unavailable,
+    lookupReady,
+    uncertainCreate,
+    canKeep,
+  }
 }
 
 function write(
@@ -273,6 +306,9 @@ export function commands(
   const recovery = reconciliation(context, form, state, query)
   const review = shallowRef<Snapshot>()
   const released = shallowRef<Published>()
+  watch(state.allowed, (allowed) => {
+    if (!allowed) review.value = undefined
+  })
   const { busy, active, report, success, needsComparison } = state
   async function reviewLatest() {
     if (busy.value || form.dirty.value || !state.allowed.value) return
@@ -280,7 +316,7 @@ export function commands(
     state.clear()
     try {
       const latest = await query.fetchSnapshot()
-      if (!active()) return
+      if (!active() || !state.allowed.value) return
       const item = latest.record?.translations.find(
         (t) => t.locale === form.active.value,
       )
@@ -293,8 +329,12 @@ export function commands(
       busy.value = false
     }
   }
+  function pending(action: Action) {
+    if (action !== 'publish') return form.source.value
+    return state.allowed.value ? review.value : undefined
+  }
   async function commit(action: Action) {
-    const source = action === 'publish' ? review.value : form.source.value
+    const source = pending(action)
     if (!source || !active() || busy.value || needsComparison.value) return
     if (action === 'save' ? !form.dirty.value : form.dirty.value) return
     busy.value = true
