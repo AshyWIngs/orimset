@@ -1,0 +1,401 @@
+import assert from 'node:assert/strict'
+import { env } from 'node:process'
+import { test } from 'node:test'
+import { launchPortal } from '../portal/recovery.test.mjs'
+import { staffBrowser, sql } from './browser.mjs'
+import { isolation, readers, slug, original, updated } from './visitor.mjs'
+
+const english = 'draft-en-only'
+const privateNote = 'redakcja-test'
+const body = 'Wzdłuż Wisły. ' + 'W sobotę idziemy na spacer. '.repeat(90)
+const pl = 'pl'
+const en = 'en'
+const audit = () => sql('SELECT count(*) FROM studio.editorial_audit')
+
+async function signIn(editor) {
+  const { page } = editor
+  await page.route('**/ui/login?*', (route) => route.abort(), { times: 1 })
+  await page.goto(env.STUDIO_URL)
+  await editor.click('retry')
+  await editor.fill('login', 'editor')
+  await editor.fill('password', 'incorrect')
+  await editor.click('login')
+  await editor.text('Проверьте логин и пароль.')
+  assert.equal(await editor.field('password').inputValue(), '')
+  await editor.login()
+  await editor.list()
+  await editor.field('state').selectOption('ready')
+  await editor.text('По этим фильтрам записей нет.')
+  await editor.click('reset')
+  await editor.open('archive/42')
+  assert.match(page.url(), /\/edit\/~[\w-]+$/)
+  await editor.click('back')
+  await page.locator('article[data-id="archive/42"] button:focus').waitFor()
+  await editor.open('archive/42')
+  await page.reload()
+  await editor.field('slug').waitFor()
+}
+
+async function listErrors(editor) {
+  const { page } = editor
+  const records = env.STUDIO_URL + '/records/articles'
+  await page.goto(records + '/edit/missing')
+  await editor.text('Запись недоступна.')
+  sql('REVOKE SELECT ON content.records FROM studio_api')
+  await editor.click('back')
+  await editor.text('Сервис временно недоступен.')
+  sql('GRANT SELECT ON content.records TO studio_api')
+  await editor.click('retry')
+  await editor.action('open').first().waitFor()
+}
+
+async function pagination(actor) {
+  sql(
+    'INSERT INTO content.records (record_id,collection_key) ' +
+      "SELECT 'zz'||n,'articles' FROM generate_series(1,15) n",
+  )
+  await actor.page.reload()
+  await actor.click('next')
+  const row = actor.page.locator('article').first()
+  const id = await row.getAttribute('data-id')
+  await actor.open(id)
+  await actor.click('back')
+  await actor.page.locator('article button:focus').waitFor()
+  assert.equal(await row.getAttribute('data-id'), id)
+  await actor.click('previous')
+  await actor.page.locator('article[data-id="archive/42"]').waitFor()
+}
+
+async function create(editor) {
+  await editor.click('create')
+  await editor.fill('slug', 'anuluj')
+  await editor.click('back')
+  await editor.click('stay')
+  assert.equal(await editor.field('slug').inputValue(), 'anuluj')
+  await editor.click('back')
+  await editor.click('discard')
+  await editor.click('create')
+  assert.equal(await editor.field('slug').inputValue(), '')
+  await editor.fill('slug', slug)
+  await editor.fill('title', original)
+  await editor.fill('body', body)
+  await editor.fill('internal_key', privateNote)
+  await editor.tab(en)
+  await editor.click('add')
+  await editor.fill('title', english)
+  await editor.field('theme').selectOption('dark')
+  await editor.page.route('**/ui/workspace?*', (route) => route.abort(), {
+    times: 1,
+  })
+  await editor.field('language').selectOption('kk')
+  await editor.text('Сервис временно недоступен.')
+  assert.equal(await editor.page.locator('html').getAttribute('lang'), 'ru')
+  assert.equal(await editor.field('title').inputValue(), english)
+  await editor.click('retry')
+  await editor.page.locator('html[lang=kk]').waitFor()
+  assert.equal(await editor.action('save').innerText(), 'Нобайды сақтау')
+  await editor.language(en)
+  await editor.text('Save draft')
+  await editor.language(pl)
+  assert.equal(await editor.field('title').inputValue(), english)
+  await editor.tab(pl)
+  await editor.text('Zapisz szkic')
+  await editor.language('ru')
+  assert.equal(await editor.field('body').inputValue(), body)
+  const id = await editor.save(201)
+  assert.equal(audit(), '1')
+  assert.equal(
+    sql('SELECT cardinality(languages) FROM studio.editorial_audit'),
+    '2',
+  )
+  await editor.click('back')
+  await editor.field('locale').selectOption(en)
+  await editor.field('state').selectOption('draft')
+  await editor.open(id)
+  await editor.tab(en)
+  assert.equal(await editor.field('title').inputValue(), english)
+  await editor.tab(pl)
+  assert.equal(await editor.field('internal_key').inputValue(), privateNote)
+  return id
+}
+
+async function prepare(editor) {
+  await editor.command('prepare')
+  await editor.page
+    .locator('[data-locale=pl]')
+    .filter({ hasText: 'Готов' })
+    .waitFor()
+  assert.equal(await editor.action('publish').count(), 0)
+}
+
+async function publish(publisher, version) {
+  await publisher.click('publish')
+  const check = publisher.page.locator('dialog[open]')
+  await check.filter({ hasText: slug }).waitFor()
+  assert.match(await check.innerText(), /PL/)
+  const result = await publisher.command('confirm')
+  assert.equal(result.publicationVersion, version)
+  assert.equal(result.locale, pl)
+  await publisher.page
+    .getByRole('status')
+    .filter({ hasText: 'Перевод опубликован.' })
+    .waitFor()
+}
+
+async function firstRelease(editor, publisher, id, read) {
+  await prepare(editor)
+  await editor.tab(en)
+  await editor.fill('summary', 'Incomplete')
+  await editor.save()
+  await editor.click('back')
+  await editor.page.locator('article button:focus').waitFor()
+  assert.equal(await editor.field('locale').inputValue(), en)
+  assert.equal(await editor.field('state').inputValue(), 'draft')
+  await publisher.login()
+  await publisher.list()
+  await publisher.field('locale').selectOption(pl)
+  await publisher.field('state').selectOption('ready')
+  await publisher.open(id)
+  await publisher.tab(pl)
+  const before = audit()
+  await publisher.click('publish')
+  await publisher.click('cancel')
+  assert.equal(audit(), before)
+  await publish(publisher, 1)
+  await read(original, 1)
+  await publisher.click('back')
+  await publisher.text('По этим фильтрам записей нет.')
+  await publisher.page.locator('h1:focus').waitFor()
+  assert.equal(await publisher.field('state').inputValue(), 'ready')
+  await publisher.click('reset')
+}
+
+async function stale(editor, other, id) {
+  await editor.open(id)
+  await editor.tab(pl)
+  await other.login()
+  await other.list()
+  await other.open(id)
+  await other.tab(pl)
+  await other.fill('title', 'Druga redakcja')
+  await other.tab(en)
+  await other.fill('title', 'Second draft')
+  await editor.fill('title', updated)
+  await editor.save()
+  const before = audit()
+  assert.equal((await other.command('save', 409)).code, 'revision_conflict')
+  await other.text(
+    'Запись уже изменили. Скопируйте свой текст перед загрузкой новой версии.',
+  )
+  await other.tab(en)
+  assert.equal(await other.field('title').inputValue(), 'Second draft')
+  await other.tab(pl)
+  assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
+  await other.click('reload')
+  await other.page.getByText(updated, { exact: false }).first().waitFor()
+  assert.equal(await other.field('title').inputValue(), 'Druga redakcja')
+  await other.click('discard')
+  await other.page.locator('[name=title]').waitFor()
+  assert.equal(await other.field('title').inputValue(), updated)
+  assert.equal(audit(), before)
+}
+
+async function rejected(editor, publisher, id, read) {
+  await prepare(editor)
+  await publisher.open(id)
+  await publisher.tab(pl)
+  await publisher.click('publish')
+  await editor.fill('summary', 'Zmiana po zatwierdzeniu')
+  await editor.save()
+  assert.equal(
+    (await publisher.command('confirm', 409)).code,
+    'revision_conflict',
+  )
+  await read(original, 1)
+  await prepare(editor)
+  await publisher.page.reload()
+  await publisher.tab(pl)
+  await publisher.click('publish')
+  const label =
+    "collection_key='articles' AND model_version=1 AND language_code='pl'" +
+    " AND field_key='title'"
+  sql("UPDATE content.field_labels SET field_label='Nagłówek' WHERE " + label)
+  assert.equal((await publisher.command('confirm', 409)).code, 'not_ready')
+  await publisher.text('Перевод нужно подготовить заново.')
+  sql("UPDATE content.field_labels SET field_label='Tytuł' WHERE " + label)
+  await read(original, 1)
+  await publisher.page.reload()
+  await publisher.tab(pl)
+  await publish(publisher, 2)
+  await read(updated, 2)
+}
+
+async function errors(actor) {
+  await actor.click('back')
+  await actor.click('create')
+  await actor.fill('slug', 'invalid/path')
+  await actor.fill('title', 'Kopia')
+  await actor.save(201)
+  await actor.command('prepare', 422)
+  const invalid = async (name) => {
+    const control = actor.field(name)
+    await actor.page
+      .locator('[name=' + name + '][aria-invalid=true]:focus')
+      .waitFor()
+    assert.ok(await control.getAttribute('aria-describedby'))
+  }
+  await invalid('slug')
+  await actor.fill('slug', 'wiosna')
+  await actor.save()
+  await actor.command('prepare', 422)
+  await invalid('body')
+  await actor.fill('body', 'Nowa treść')
+  await actor.save()
+  assert.equal((await actor.command('prepare', 409)).code, 'slug_conflict')
+  await actor.text('Адрес занят. Выберите другой.')
+  await actor.fill('slug', 'nowa')
+  await actor.fill('summary', 'Usunąć')
+  await actor.save()
+  await actor.fill('summary', '')
+  const before = Number(audit())
+  await actor.page.route(
+    '**/records/*',
+    async (route) => {
+      assert.equal(route.request().method(), 'PATCH')
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await actor.click('save')
+  await actor.text(
+    'Результат операции неизвестен. Проверьте запись перед повтором.',
+  )
+  assert.equal(Number(audit()), before + 1)
+  await actor.click('reload')
+  await actor.click('discard')
+  assert.equal(await actor.field('summary').inputValue(), '')
+}
+
+async function disabled(actor, id, first, second) {
+  await actor.page.reload()
+  await actor.tab(first)
+  await actor.fill('title', 'Zmiana ' + first)
+  await actor.tab(second)
+  await actor.fill('title', 'Zmiana ' + second)
+  const before = audit()
+  sql(
+    "DELETE FROM content.locales WHERE collection_key='articles' AND language_code='en'",
+  )
+  const patch = actor.page.waitForRequest(
+    (request) => request.method() === 'PATCH',
+  )
+  const result = await actor.command('save', 409)
+  const batch = (await patch).postDataJSON().translations
+  assert.deepEqual(
+    batch.map((t) => t.locale),
+    [second, first],
+  )
+  assert.equal(result.code, 'model_conflict')
+  assert.equal(audit(), before)
+  await actor.click('reload')
+  await actor.click('discard')
+  await actor.tab(en)
+  await actor.text('Перевод доступен только для чтения.')
+  await actor.tab(pl)
+  assert.equal(await actor.field('title').inputValue(), updated)
+  await actor.fill('summary', 'Zapis tylko po polsku ' + first)
+  assert.equal(await actor.save(), id)
+  sql("INSERT INTO content.locales VALUES ('articles','en')")
+  await actor.page.reload()
+  await actor.tab(en)
+  assert.equal(await actor.field('title').inputValue(), english)
+}
+
+async function interruptedCreation(actor) {
+  await actor.click('create')
+  await actor.fill('title', 'Drugi spacer')
+  await actor.fill('slug', 'spacer')
+  const before = Number(audit())
+  await actor.page.route(
+    '**/articles/records',
+    async (route) => {
+      assert.equal(route.request().method(), 'POST')
+      await route.fetch()
+      await route.abort()
+    },
+    { times: 1 },
+  )
+  await actor.click('save')
+  await actor.click('reload')
+  const row = actor.page.locator('article').filter({ hasText: 'spacer' })
+  await row.locator('button').click()
+  await actor.page.getByText('Drugi spacer', { exact: true }).first().waitFor()
+  await actor.click('stay')
+  assert.equal(await actor.field('title').inputValue(), 'Drugi spacer')
+  assert.equal(Number(audit()), before + 1)
+  await actor.page.goBack()
+  await actor.click('discard')
+  await actor.action('create').waitFor()
+}
+
+async function revoked(editor, publisher) {
+  await editor.tab(pl)
+  await prepare(editor)
+  await publisher.page.reload()
+  await publisher.tab(pl)
+  await publisher.click('publish')
+  publisher.groups = 'S'
+  sql("DELETE FROM studio.assignments WHERE login_name='publisher'")
+  await publisher.command('confirm', 403)
+  await publisher.text('Нет доступных коллекций.')
+  assert.equal(await publisher.field('title').count(), 0)
+  await publisher.page.route('**/studio/session', (route) => route.abort(), {
+    times: 1,
+  })
+  await publisher.click('logout')
+  await publisher.text('Выход не подтверждён.')
+  await publisher.click('logout')
+  await publisher.action('login').waitFor()
+  await publisher.page.goBack()
+  assert.equal(await publisher.field('title').count(), 0)
+  await editor.fill('title', 'Tylko dla redakcji')
+  sql("DELETE FROM studio.sessions WHERE login_name='editor'")
+  await editor.command('save', 401)
+  await editor.action('login').waitFor()
+  assert.equal(await editor.field('title').count(), 0)
+}
+
+test(
+  'Studio publication through the HTTPS workspace',
+  { timeout: 180000 },
+  async (t) => {
+    const server = launchPortal(env.API_URL)
+    t.after(server.close)
+    const { browser, staff, check } = await staffBrowser(t)
+    const read = readers(browser, await server.ready)
+    await isolation(browser)
+    sql(
+      "INSERT INTO content.records(record_id,collection_key) VALUES ('archive/42','articles')",
+    )
+    const editor = await staff()
+    const publisher = await staff('publisher')
+    const other = await staff()
+    await signIn(editor)
+    await listErrors(editor)
+    const id = await create(editor)
+    await read()
+    await firstRelease(editor, publisher, id, read)
+    await stale(editor, other, id)
+    await rejected(editor, publisher, id, read)
+    await errors(other)
+    await disabled(editor, id, pl, en)
+    await disabled(editor, id, en, pl)
+    await other.click('back')
+    await interruptedCreation(other)
+    await pagination(other)
+    await revoked(editor, publisher)
+    await read(updated, 2)
+    await check()
+  },
+)

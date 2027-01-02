@@ -1,0 +1,116 @@
+@import url('./editor.css');
+
+.studio-header {
+  border-block-end: 1px solid var(--om-line);
+  padding-block-end: var(--om-space-4);
+}
+
+.studio-header,
+.studio-controls {
+  align-items: end;
+}
+
+.studio-brand {
+  margin-inline-end: auto;
+  font-size: 1.25rem;
+  align-self: center;
+}
+
+button.studio-brand {
+  border-color: transparent;
+  background: transparent;
+  padding-inline: 0;
+}
+
+.studio-between {
+  justify-content: space-between;
+}
+
+.studio-panel,
+.om-workspace dialog {
+  padding: var(--om-space-6);
+  background: var(--om-panel);
+  color: var(--om-ink);
+  border: 1px solid var(--om-line);
+  border-radius: var(--om-radius);
+}
+
+.studio-login {
+  margin: 4vh auto;
+  inline-size: min(100%, 27rem);
+}
+
+.om-workspace h1 {
+  font-size: clamp(1.5rem, 4vw, 2rem);
+}
+
+.om-workspace h2 {
+  font-size: 1.25rem;
+}
+
+.om-workspace dialog {
+  inline-size: min(42rem, 100% - 2rem);
+  max-block-size: calc(100dvh - 2rem);
+  overscroll-behavior: contain;
+}
+
+.om-workspace dialog::backdrop {
+  background: rgb(0 0 0 / 50%);
+}
+
+.studio-row-info {
+  flex: 1 1 22rem;
+}
+
+.om-workspace .om-status {
+  cursor: pointer;
+  text-align: start;
+  font-size: 0.9375rem;
+  min-block-size: var(--om-target);
+  flex-direction: column;
+  align-items: start;
+}
+
+.studio-live {
+  color: var(--om-success);
+}
+
+.studio-private {
+  color: var(--om-warning);
+}
+
+.studio-preview {
+  white-space: pre-wrap;
+}
+
+.studio-sr {
+  position: absolute;
+  clip-path: inset(50%);
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+}
+
+@container (width < 36rem) {
+  .studio-panel,
+  .om-workspace dialog {
+    padding: var(--om-space-3);
+  }
+
+  .studio-header label,
+  .studio-controls label {
+    flex: 1 1 8rem;
+  }
+
+  .studio-header .studio-brand {
+    flex-basis: 100%;
+    justify-content: start;
+  }
+}
+
+fieldset.om-translations {
+  min-inline-size: 0;
+  border: none;
+  padding: 0;
+  margin: 0;
+}

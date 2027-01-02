@@ -1,0 +1,323 @@
+import {
+  computed,
+  inject,
+  onMounted,
+  onUnmounted,
+  provide,
+  ref,
+  shallowRef,
+} from 'vue'
+import type { InjectionKey, ShallowRef } from 'vue'
+import {
+  getCsrf,
+  getModel,
+  getSession,
+  login,
+  logout,
+} from '../../sdk/studio/generated'
+import type {
+  Session,
+  CredentialsWritable,
+  Model,
+} from '../../sdk/studio/generated'
+import { Failure, catalog, csrf, read, statusOf } from './api'
+
+const recovery = {
+  ru: ['Сервис временно недоступен.', 'Повторить'],
+  en: ['The service is temporarily unavailable.', 'Try again'],
+  pl: ['Usługa jest chwilowo niedostępna.', 'Spróbuj ponownie'],
+  kk: ['Қызмет уақытша қолжетімсіз.', 'Қайталау'],
+} as const
+
+type Locale = keyof typeof recovery
+export const languages = Object.keys(recovery) as Locale[]
+type Messages = Record<string, string>
+const studio: InjectionKey<ReturnType<typeof createStudio>> = Symbol('studio')
+
+export function useStudio() {
+  const value = inject(studio)
+  if (!value) throw new Error('Missing Studio context')
+  return value
+}
+
+function sameAccess(a: Session, b: Session) {
+  return (
+    a.csrfToken === b.csrfToken &&
+    a.permissions.length === b.permissions.length &&
+    a.permissions.every((p) =>
+      b.permissions.some(
+        (other) =>
+          other.action === p.action && other.collection === p.collection,
+      ),
+    )
+  )
+}
+
+function dictionaries() {
+  const locale = ref<Locale>('ru')
+  const guest = shallowRef<Messages>()
+  const workspace = shallowRef<Messages>()
+  const names = computed(
+    () =>
+      new Intl.DisplayNames(locale.value, {
+        type: 'language',
+        fallback: 'none',
+      }),
+  )
+  const labels = shallowRef<string>()
+  const model = shallowRef<Model>()
+  function language(code: string) {
+    try {
+      const label = names.value.of(code)
+      return label ? code.toUpperCase() + ' · ' + label : code.toUpperCase()
+    } catch {
+      return code
+    }
+  }
+  function t(key: string) {
+    const text = workspace.value?.[key] ?? guest.value?.[key]
+    if (text) return text
+    if (key === 'ui.retry') return recovery[locale.value][1]
+    if (key === 'ui.unavailable') return recovery[locale.value][0]
+    return ''
+  }
+  function collectionName(key: string) {
+    return key === 'articles' ? t('admin.collection.articles') : key
+  }
+  return {
+    locale,
+    guest,
+    workspace,
+    labels,
+    model,
+    t,
+    language,
+    collectionName,
+  }
+}
+
+export function createStudio(home: () => void) {
+  const words = dictionaries()
+  const user = shallowRef<Session>()
+  const busy = ref(false)
+  const notice = ref('')
+  const retry = shallowRef<() => void>()
+  const collections = computed(
+    () =>
+      user.value?.permissions
+        .filter((p) => p.action === 'edit')
+        .map((p) => p.collection) ?? [],
+  )
+  const auth = { ...words, user, busy, notice, retry, collections }
+  const actions = sessionActions(auth, home)
+  const value = { ...auth, ...actions }
+  provide(studio, value)
+  return value
+}
+
+type Access = ReturnType<typeof dictionaries> & {
+  user: ShallowRef<Session | undefined>
+  busy: { value: boolean }
+  notice: { value: string }
+  retry: { value: (() => void) | undefined }
+}
+
+function sessionActions(auth: Access, home: () => void) {
+  const { user, busy, notice, retry, workspace, guest, locale } = auth
+  let generation = 0
+  let channel: BroadcastChannel | undefined
+  function clear() {
+    user.value = undefined
+    workspace.value = undefined
+    auth.model.value = undefined
+    auth.labels.value = undefined
+  }
+  function invalidate() {
+    clear()
+    home()
+    void restore('admin.accessChanged')
+  }
+  async function restore(message = '') {
+    const ticket = ++generation
+    busy.value = true
+    retry.value = undefined
+    notice.value = ''
+    try {
+      guest.value ??= await catalog('login', locale.value)
+      if (ticket !== generation) return
+      const current = await read(getSession())
+      const messages = await catalog('workspace', locale.value)
+      if (ticket !== generation) return
+      user.value = current
+      workspace.value = messages
+      notice.value = message
+    } catch (error) {
+      if (ticket !== generation) return
+      if (statusOf(error) === 401) {
+        clear()
+        notice.value = message ? 'admin.login.expired' : ''
+      } else {
+        notice.value = 'ui.unavailable'
+        retry.value = () => {
+          void restore(message)
+        }
+      }
+    } finally {
+      if (ticket === generation) busy.value = false
+    }
+  }
+  const guard = monitor(auth, invalidate, () => generation)
+  const operations = account(
+    auth,
+    () => ++generation,
+    () => generation,
+    restore,
+    () => {
+      clear()
+      home()
+      channel?.postMessage(null)
+    },
+    () => channel?.postMessage(null),
+  )
+  onMounted(() => {
+    if ('BroadcastChannel' in window) {
+      channel = new BroadcastChannel('studio-session')
+      channel.onmessage = invalidate
+    }
+    void restore()
+  })
+  onUnmounted(() => channel?.close())
+  return { ...operations, ...guard }
+}
+
+function monitor(auth: Access, invalidate: () => void, version: () => number) {
+  const { user } = auth
+  function denied(error: unknown, actor: Session | undefined) {
+    if (![401, 403].includes(statusOf(error))) return false
+    if (actor && actor === user.value) invalidate()
+    return true
+  }
+  async function verify() {
+    const actor = user.value
+    if (!actor || document.hidden) return
+    const ticket = version()
+    try {
+      const current = await read(getSession())
+      if (ticket === version() && !sameAccess(actor, current)) invalidate()
+    } catch (error) {
+      if (ticket === version()) denied(error, actor)
+    }
+  }
+  function resume(event: PageTransitionEvent) {
+    if (event.persisted) invalidate()
+  }
+  onMounted(() => {
+    window.addEventListener('pageshow', resume)
+    window.addEventListener('focus', verify)
+    document.addEventListener('visibilitychange', verify)
+  })
+  onUnmounted(() => {
+    window.removeEventListener('pageshow', resume)
+    window.removeEventListener('focus', verify)
+    document.removeEventListener('visibilitychange', verify)
+  })
+  return { denied }
+}
+
+async function localize(auth: Access, next: Locale, current: () => boolean) {
+  const collection = auth.labels.value
+  const [guest, workspace, model] = await Promise.all([
+    catalog('login', next),
+    auth.user.value ? catalog('workspace', next) : undefined,
+    collection
+      ? read(getModel({ path: { collection }, query: { labelLocale: next } }))
+      : undefined,
+  ])
+  if (!current()) return
+  if (collection === auth.labels.value && model) {
+    if (model.modelVersion !== auth.model.value?.modelVersion) {
+      throw new Error('Editing model changed')
+    }
+    auth.model.value = model
+  }
+  auth.guest.value = guest
+  auth.workspace.value = workspace
+  auth.locale.value = next
+}
+
+async function authenticate(body: CredentialsWritable, current: () => boolean) {
+  const challenge = await read(getCsrf())
+  if (current()) await read(login({ body, headers: csrf(challenge.csrfToken) }))
+}
+
+async function revoke(actor: Session) {
+  const result = await logout({ headers: csrf(actor.csrfToken) })
+  if (!result.response?.ok) throw new Failure(result.response?.status ?? 0)
+}
+
+function account(
+  auth: Access,
+  start: () => number,
+  version: () => number,
+  restore: () => Promise<void>,
+  signedOut: () => void,
+  signedIn: () => void,
+) {
+  const { user, notice, retry, busy } = auth
+  function failed(action: 'login' | 'logout' | Locale, error: unknown) {
+    const status = statusOf(error)
+    if (action === 'login') {
+      notice.value = [400, 401, 403].includes(status)
+        ? 'admin.login.denied'
+        : 'ui.unavailable'
+    } else if ([401, 403].includes(status)) {
+      signedOut()
+      if (action !== 'logout') void restore()
+    } else if (action === 'logout') {
+      notice.value = 'admin.logoutFailed'
+    } else {
+      notice.value = 'ui.unavailable'
+      retry.value = () => changeLanguage(action)
+    }
+  }
+  async function run(
+    action: 'login' | 'logout' | Locale,
+    credentials?: CredentialsWritable,
+  ) {
+    if (busy.value) return
+    const ticket = start()
+    const current = () => ticket === version()
+    busy.value = true
+    notice.value = ''
+    retry.value = undefined
+    try {
+      if (credentials) {
+        await authenticate(credentials, current)
+        if (current()) {
+          signedIn()
+          await restore()
+        }
+      } else if (action === 'logout') {
+        if (!user.value) return
+        await revoke(user.value)
+        if (current()) signedOut()
+      } else if (action !== 'login') {
+        await localize(auth, action, current)
+      }
+    } catch (error) {
+      if (current()) failed(action, error)
+    } finally {
+      if (current()) busy.value = false
+    }
+  }
+  function signIn(body: CredentialsWritable) {
+    void run('login', body)
+  }
+  function signOut() {
+    void run('logout')
+  }
+  function changeLanguage(next: Locale) {
+    void run(next)
+  }
+  return { signIn, signOut, changeLanguage }
+}

@@ -54,7 +54,8 @@ verify: audit analyze
 		--test-coverage-include='web/nuxt.config.ts' \
 		--test-coverage-exclude='checks/*.test.mjs' --test-coverage-include-all \
 		--test-reporter=spec --test-reporter-destination=stdout \
-		--test-reporter=lcov --test-reporter-destination=coverage/web.info checks/*.test.mjs
+		--test-reporter=lcov --test-reporter-destination=coverage/web.info checks/*.test.mjs \
+		checks/studio-ui/config.test.mjs
 	.venv/bin/coverage run --source=checks --omit='*/test_*.py' -m unittest discover -v -s checks
 	.venv/bin/coverage xml -o coverage/checks.xml
 	.venv/bin/diff-cover coverage/checks.xml $(DIFF_OPTS)
@@ -62,6 +63,8 @@ verify: audit analyze
 	.venv/bin/python -B checks/verify.py
 	bash checks/test_postgres.sh
 	$(MAKE) content PORTAL_TEST=1
+	$(MAKE) studio-ui
+	.venv/bin/diff-cover coverage/studio/lcov.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/portal/lcov.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/go.info $(DIFF_OPTS)
 	.venv/bin/diff-cover coverage/reader.info $(DIFF_OPTS)
@@ -104,3 +107,16 @@ studio-sdk:
 		-fsS "$(STUDIO_URL)/openapi.json" -o coverage/studio-openapi.json
 	node_modules/.bin/openapi-ts --no-log-file -i ./coverage/studio-openapi.json -o sdk/studio/generated
 	node_modules/.bin/tsc -p sdk/studio
+
+.PHONY: studio studio-check studio-ui
+studio studio-check: export STUDIO_BUILD := 1
+studio studio-check: export NUXT_TELEMETRY_DISABLED := 1
+studio-check:
+	node_modules/.bin/nuxt prepare web
+	node_modules/.bin/vue-tsc --noEmit -p web/studio/.nuxt/tsconfig.app.json
+
+studio: studio-check
+	node_modules/.bin/nuxt build web
+
+studio-ui:
+	bash checks/content.sh ui
